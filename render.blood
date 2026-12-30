@@ -114,7 +114,7 @@ priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
             }
         }
         let hints: Vec<tui.kit.KeyHint> = [
-            tui.kit.KeyHint { key: "tab", label: "next field" },
+            tui.kit.KeyHint { key: "tab/↑↓", label: "next field" },
             tui.kit.KeyHint { key: "enter", label: "save" },
             tui.kit.KeyHint { key: "esc", label: "cancel" },
         ]

@@ -110,7 +110,7 @@ pub fn edit_selected(mut s: State) {
     begin_edit(mut s, .Name)
 }
 
-/// Cycle the focused form field by `delta` (wrapping). Tab is +1, Shift+Tab is -1.
+/// Cycle the focused form field by `delta` (wrapping). Tab/↓ is +1, Shift+Tab/↑ is -1.
 pub fn focus_field(mut s: State, delta: i64) {
     if !(s.mode is .Form) { return }
     let n = 4i64

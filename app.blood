@@ -14,7 +14,7 @@ pub enum Msg {
     EditField(Field),
     /// Enter in browse: open the modal form for the cursor row.
     EditItem,
-    /// Tab / Shift+Tab: cycle the focused form field.
+    /// Tab / Shift+Tab / ↓ / ↑: cycle the focused form field.
     Tab,
     TabBack,
     /// y in the delete confirmation.
@@ -55,6 +55,9 @@ priv fn form_key(code: u32, mods: u8) -> Option<Msg> {
     if code == terminal.KEY_TAB {
         return .Some(if (mods & terminal.MOD_SHIFT) != 0 { .TabBack } else { .Tab })
     }
+    // Up/Down arrows also cycle the focused field.
+    if code == terminal.KEY_DOWN { return .Some(.Tab) }
+    if code == terminal.KEY_UP { return .Some(.TabBack) }
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
     if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }

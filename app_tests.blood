@@ -55,7 +55,7 @@ test "key release events are ignored" {
     assert key_to_msg(s, release(terminal.KEY_ENTER)) is .None
 }
 
-test "form mode types text, tabs fields, and ignores navigation keys" {
+test "form mode types text and cycles fields with tab and arrows" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
@@ -65,11 +65,14 @@ test "form mode types text, tabs fields, and ignores navigation keys" {
         assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
         assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
         assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
-        // Tab cycles the focused field; Shift+Tab cycles backwards.
+        // Tab, Shift+Tab, and the up/down arrows cycle the focused field.
         assert key_to_msg(s, key(terminal.KEY_TAB)) is .Some(.Tab)
         assert key_to_msg(s, key_mods(terminal.KEY_TAB, terminal.MOD_SHIFT)) is .Some(.TabBack)
-        // Functional keys from the kitty private-use block are not text.
-        assert key_to_msg(s, key(57352)) is .None
+        assert key_to_msg(s, key(terminal.KEY_DOWN)) is .Some(.Tab)
+        assert key_to_msg(s, key(terminal.KEY_UP)) is .Some(.TabBack)
+        // Functional keys from the kitty private-use block are not text
+        // (57364 = F1; up/down are mapped above, everything else stays ignored).
+        assert key_to_msg(s, key(57364)) is .None
         assert key_to_msg(s, key(0x08)) is .None
     }
 }
