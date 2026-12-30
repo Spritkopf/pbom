@@ -14,6 +14,8 @@ pub enum Msg {
     AskDelete,
     /// r/c/q/s: open the modal form prefilled, focused on that field.
     EditField(Field),
+    /// Enter in selected-item mode: open the modal form for all fields.
+    EditItem,
     /// Tab / Shift+Tab: cycle the focused form field.
     Tab,
     TabBack,
@@ -49,6 +51,7 @@ pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
         .ConfirmDelete => confirm_key(code),
         .ItemSelected => {
             if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
+            if code == terminal.KEY_ENTER { return .Some(.EditItem) }
             browse_key(code)
         }
         .Browse => browse_key(code),
@@ -112,6 +115,7 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .BeginAdd => begin_add(mut s),
         .AskDelete => ask_delete_with_hint(mut s),
         .EditField(f) => edit_field_with_hint(mut s, f),
+        .EditItem => edit_selected(mut s),
         .Tab => focus_field(mut s, 1),
         .TabBack => focus_field(mut s, -1),
         .ConfirmYes => delete_selected(mut s),

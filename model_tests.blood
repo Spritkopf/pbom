@@ -158,6 +158,20 @@ test "edit form cancels back to the selected mode" {
     assert (s.mode is .ItemSelected)
 }
 
+test "edit_selected opens the dialog on the name field" {
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let s = state_with(items.to_vec())
+    toggle_select(mut s)
+    edit_selected(mut s)
+    assert (s.mode is .Form)
+    assert s.form.focus == 0
+    assert s.form.target is .Some(0)
+    assert s.form.name == "a"
+    assert s.form.cost == "1.00"
+    cancel(mut s)
+    assert (s.mode is .ItemSelected)
+}
+
 test "delete removes the selected item and clamps" {
     let items = [
         Item { name: "a", cost: 1.0, quantity: 1, supplier: "s" },

@@ -75,7 +75,7 @@ the error shows inside the dialog; the form stays open.
 | `Up`/`k`, `Down`/`j` | move selection (clamped) |
 | `a` | open the modal add dialog (name, cost, quantity, supplier) |
 | `d` | confirm-delete prompt (`y` deletes, anything else cancels) |
-| `Enter` | select item → field-edit hints; in the dialog, validate + save |
+| `Enter` | select item; in selected-item mode, open the edit dialog; in the dialog, validate + save |
 | `Tab` / `Shift+Tab` | cycle the focused dialog field (wrapping) |
 | `r`/`c`/`q`/`s` | open the dialog prefilled, focused on name/cost/quantity/supplier |
 | `S` | save to TOML (`pbom.toml` in cwd) |

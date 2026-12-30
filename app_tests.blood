@@ -187,6 +187,29 @@ test "enter toggles the selected-item mode" {
     }
 }
 
+test "enter in selected-item mode opens the edit dialog" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .SelectToggle)
+        // Enter now opens the dialog instead of toggling selection off.
+        assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.EditItem)
+        apply(mut s, .EditItem)
+        assert s.mode is .Form
+        assert s.form.focus == 0 // starts on name, like the add dialog
+        assert s.form.target is .Some(0)
+        assert s.form.name == "Bolt"
+        assert s.form.cost == "1.50"
+        assert s.form.quantity == "10"
+        assert s.form.supplier == "Acme"
+        apply(mut s, .Commit) // unchanged values still validate and save
+        assert s.mode is .ItemSelected
+        assert s.status.contains("updated 'Bolt'")
+        // esc leaves the selected-item mode
+        apply(mut s, .Cancel)
+        assert s.mode is .Browse
+    }
+}
+
 test "save writes the toml file and load restores it" {
     provide { std.sys.MemFs } {
         let s = typed("")

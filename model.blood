@@ -87,7 +87,7 @@ pub fn toggle_select(mut s: State) {
     if s.mode is .Browse {
         s.mode = .ItemSelected
         let name = s.items[s.selected].name.clone()
-        s.status = "editing '${name}' — r/c/q/s edit fields, d deletes, esc back"
+        s.status = "editing '${name}' — enter or r/c/q/s edit, d deletes, esc back"
     } else if s.mode is .ItemSelected {
         s.mode = .Browse
         s.status = ""
@@ -118,6 +118,11 @@ pub fn begin_edit(mut s: State, f: Field) {
     }
     s.mode = .Form
     s.status = ""
+}
+
+/// Enter in selected-item mode: open the same modal dialog, focused on name.
+pub fn edit_selected(mut s: State) {
+    begin_edit(mut s, .Name)
 }
 
 /// Cycle the focused form field by `delta` (wrapping). Tab is +1, Shift+Tab is -1.
