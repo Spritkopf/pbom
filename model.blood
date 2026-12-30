@@ -20,35 +20,42 @@ pub enum Mode {
     Browse,
     /// An item is selected with Enter; field shortcuts edit it until Esc.
     ItemSelected,
-    Add,
-    EditField(Field),
+    /// The modal form dialog is open (add new item or edit the target item).
+    Form,
     ConfirmDelete,
 }
 
-/// Raw text collected so far by the add form (one string per stage).
-pub struct Draft {
+/// The modal form dialog: raw text per field, the focused field, and what is
+/// being edited. `target` is `.None` when adding a new item.
+pub struct Form {
     pub name: str,
     pub cost: str,
     pub quantity: str,
     pub supplier: str,
+    /// Focused field: 0 name, 1 cost, 2 quantity, 3 supplier. Tab cycles.
+    pub focus: u64,
+    /// `.None` = adding a new item; `.Some(i)` = editing item `i`.
+    pub target: Option<u64>,
+    /// Mode to restore when the form closes (commit or cancel).
+    pub return_to: Mode,
 }
 
 pub struct State {
     pub items: Vec<Item>,
     pub selected: u64,
     pub mode: Mode,
-    /// Text buffer for the current input stage.
-    pub input: str,
-    /// Completed stages of the add form.
-    pub draft: Draft,
-    /// Stage of the add form: 0 name, 1 cost, 2 quantity, 3 supplier.
-    pub add_stage: u64,
+    /// The modal form dialog state (only meaningful while `mode` is `.Form`).
+    pub form: Form,
     /// One-line message for the status bar ("" when idle).
     pub status: str,
 }
 
 pub fn new_state() -> State {
-    State { items: [], selected: 0, mode: .Browse, input: "", draft: Draft { name: "", cost: "", quantity: "", supplier: "" }, add_stage: 0, status: "" }
+    State { items: [], selected: 0, mode: .Browse, form: empty_form(.Browse), status: "" }
+}
+
+priv fn empty_form(return_to: Mode) -> Form {
+    Form { name: "", cost: "", quantity: "", supplier: "", focus: 0, target: .None, return_to }
 }
 
 /// Build a state from loaded items, clamping the selection.
@@ -87,21 +94,39 @@ pub fn toggle_select(mut s: State) {
     }
 }
 
+/// Open the modal form to add a new item (all fields empty, focus on name).
 pub fn begin_add(mut s: State) {
-    s.mode = .Add
-    s.add_stage = 0
-    s.draft = Draft { name: "", cost: "", quantity: "", supplier: "" }
-    s.input = ""
-    s.status = "add item — enter next field, esc cancels"
+    let return_to = s.mode
+    s.form = empty_form(return_to)
+    s.mode = .Form
+    s.status = ""
 }
 
-pub fn begin_edit(mut s: State, move f: Field) {
+/// Open the modal form prefilled with the selected item, focused on field `f`.
+pub fn begin_edit(mut s: State, f: Field) {
     if s.items.len() == 0 { return }
-    let cur = field_value(s.items[s.selected], f)
-    let hint = field_label(f)
-    s.input = cur
-    s.status = "edit ${hint} — enter commits, esc cancels"
-    s.mode = .EditField(f)
+    let it = s.items[s.selected]
+    let return_to = s.mode
+    s.form = Form {
+        name: it.name.clone(),
+        cost: fmt_money(it.cost),
+        quantity: std.text.show(it.quantity),
+        supplier: it.supplier.clone(),
+        focus: field_index(f),
+        target: .Some(s.selected),
+        return_to,
+    }
+    s.mode = .Form
+    s.status = ""
+}
+
+/// Cycle the focused form field by `delta` (wrapping). Tab is +1, Shift+Tab is -1.
+pub fn focus_field(mut s: State, delta: i64) {
+    if !(s.mode is .Form) { return }
+    let n = 4i64
+    let next = (s.form.focus.to_i64() + delta) % n
+    if next < 0 { next += n }
+    s.form.focus = next.to_u64()
 }
 
 pub fn ask_delete(mut s: State) {
@@ -110,103 +135,88 @@ pub fn ask_delete(mut s: State) {
     s.status = "delete '${s.items[s.selected].name}'? y confirms, anything else cancels"
 }
 
-/// Back to browse mode, dropping any pending input.
+/// Close the active form/confirmation: back to the mode we came from (or browse).
 pub fn cancel(mut s: State) {
-    s.mode = .Browse
-    s.input = ""
+    match s.mode {
+        .Form => { s.mode = s.form.return_to }
+        .ConfirmDelete | .ItemSelected => { s.mode = .Browse }
+        _ => {}
+    }
     s.status = ""
 }
 
-/// Append one Unicode scalar to the input buffer.
+/// Append one Unicode scalar to the focused form field.
 pub fn push_char(mut s: State, c: u32) {
-    std.text.push_scalar(mut s.input, c)
-}
-
-/// Remove the last character of the input buffer (UTF-8 aware).
-pub fn pop_char(mut s: State) {
-    if s.input.len() == 0 { return }
-    let cut = s.input.floor_char_boundary(s.input.len() - 1u64)
-    let next = s.input[0..cut].clone()
-    s.input = next
-}
-
-/// Validate and apply the current input stage. Returns true when it made progress.
-pub fn commit(mut s: State) -> bool {
-    match s.mode {
-        .Add => commit_add_stage(mut s),
-        .EditField(f) => {
-            let ok = commit_field_edit(mut s, f, s.input.clone()) catch { std.NotFound { .. } => false }
-            if ok { cancel(mut s) }
-            ok
-        }
-        _ => false,
+    if !(s.mode is .Form) { return }
+    match s.form.focus {
+        0 => std.text.push_scalar(mut s.form.name, c),
+        1 => std.text.push_scalar(mut s.form.cost, c),
+        2 => std.text.push_scalar(mut s.form.quantity, c),
+        _ => std.text.push_scalar(mut s.form.supplier, c),
     }
 }
 
-priv fn commit_add_stage(mut s: State) -> bool {
-    match s.add_stage {
-        0 => {
-            if !valid_name(s.input) { s.status = "name must not be empty"; return false }
-            s.draft.name = s.input.clone()
-        }
-        1 => {
-            let .Some(_) = parse_cost(s.input) else { s.status = "cost must be a number >= 0"; return false }
-            s.draft.cost = s.input.clone()
-        }
-        2 => {
-            let .Some(_) = parse_qty(s.input) else { s.status = "quantity must be a whole number >= 0"; return false }
-            s.draft.quantity = s.input.clone()
-        }
-        3 => {
-            if !valid_name(s.input) { s.status = "supplier must not be empty"; return false }
-            s.draft.supplier = s.input.clone()
-            let item = Item {
-                name: s.draft.name.clone(),
-                cost: parse_cost(s.draft.cost) ?? 0.0,
-                quantity: parse_qty(s.draft.quantity) ?? 0,
-                supplier: s.draft.supplier.clone(),
-            }
-            let added_name = item.name.clone()
+/// Remove the last character of the focused form field (UTF-8 aware).
+pub fn pop_char(mut s: State) {
+    if !(s.mode is .Form) { return }
+    match s.form.focus {
+        0 => pop_scalar(mut s.form.name),
+        1 => pop_scalar(mut s.form.cost),
+        2 => pop_scalar(mut s.form.quantity),
+        _ => pop_scalar(mut s.form.supplier),
+    }
+}
+
+priv fn pop_scalar(mut out: str) {
+    if out.len() == 0 { return }
+    let cut = out.floor_char_boundary(out.len() - 1u64)
+    out = out[0..cut].clone()
+}
+
+/// Validate every form field and apply the item. On success closes the form.
+/// On failure focuses the first invalid field and reports it in `status`.
+pub fn commit(mut s: State) -> bool {
+    if !(s.mode is .Form) { return false }
+    if !valid_name(s.form.name) {
+        s.form.focus = 0
+        s.status = "name must not be empty"
+        return false
+    }
+    let .Some(cost) = parse_cost(s.form.cost) else {
+        s.form.focus = 1
+        s.status = "cost must be a number >= 0"
+        return false
+    }
+    let .Some(qty) = parse_qty(s.form.quantity) else {
+        s.form.focus = 2
+        s.status = "quantity must be a whole number >= 0"
+        return false
+    }
+    if !valid_name(s.form.supplier) {
+        s.form.focus = 3
+        s.status = "supplier must not be empty"
+        return false
+    }
+    let name = s.form.name.trim().clone()
+    let supplier = s.form.supplier.trim().clone()
+    match s.form.target {
+        .None => {
+            let item = Item { name: name.clone(), cost, quantity: qty, supplier: supplier.clone() }
             s.items.push(item)
             s.selected = s.items.len() - 1u64
-            cancel(mut s)
-            s.status = "added '${added_name}'"
-            return true
+            s.mode = s.form.return_to
+            s.status = "added '${name}'"
         }
-        _ => return false,
-    }
-    s.add_stage += 1
-    s.input = ""
-    true
-}
-
-priv fn commit_field_edit(mut s: State, f: Field, move value: str) -> bool fails { std.NotFound } {
-    if s.selected >= s.items.len() { return false }
-    let idx = s.selected
-    let old_name = s.items[idx].name.clone()
-    let old_cost = s.items[idx].cost
-    let old_qty = s.items[idx].quantity
-    let old_supplier = s.items[idx].supplier.clone()
-    let next = Item { name: old_name, cost: old_cost, quantity: old_qty, supplier: old_supplier }
-    match f {
-        .Name => {
-            if !valid_name(value) { s.status = "name must not be empty"; return false }
-            next.name = value
-        }
-        .Cost => {
-            let .Some(c) = parse_cost(value) else { s.status = "cost must be a number >= 0"; return false }
-            next.cost = c
-        }
-        .Quantity => {
-            let .Some(q) = parse_qty(value) else { s.status = "quantity must be a whole number >= 0"; return false }
-            next.quantity = q
-        }
-        .Supplier => {
-            if !valid_name(value) { s.status = "supplier must not be empty"; return false }
-            next.supplier = value
+        .Some(idx) => {
+            if idx >= s.items.len() { return false }
+            s.items[idx].name = name.clone()
+            s.items[idx].cost = cost
+            s.items[idx].quantity = qty
+            s.items[idx].supplier = supplier.clone()
+            s.mode = s.form.return_to
+            s.status = "updated '${name}'"
         }
     }
-    s.items.set(idx, move next)?
     true
 }
 
@@ -229,12 +239,13 @@ pub fn field_label(f: Field) -> str {
     }
 }
 
-priv fn field_value(it: Item, f: Field) -> str {
+/// Form focus index for a field (0 name, 1 cost, 2 quantity, 3 supplier).
+pub fn field_index(f: Field) -> u64 {
     match f {
-        .Name => it.name.clone(),
-        .Cost => fmt_money(it.cost),
-        .Quantity => std.text.show(it.quantity),
-        .Supplier => it.supplier.clone(),
+        .Name => 0,
+        .Cost => 1,
+        .Quantity => 2,
+        .Supplier => 3,
     }
 }
 

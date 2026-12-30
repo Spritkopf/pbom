@@ -12,13 +12,14 @@ pub enum Msg {
     SelectToggle,
     BeginAdd,
     AskDelete,
-    EditName,
-    EditCost,
-    EditQuantity,
-    EditSupplier,
+    /// r/c/q/s: open the modal form prefilled, focused on that field.
+    EditField(Field),
+    /// Tab / Shift+Tab: cycle the focused form field.
+    Tab,
+    TabBack,
     /// y in the delete confirmation.
     ConfirmYes,
-    /// Enter while typing: commit the current input stage.
+    /// Enter in the form dialog: validate and apply all fields.
     Commit,
     /// Esc (or n in the confirmation): abandon the current mode.
     Cancel,
@@ -44,13 +45,20 @@ pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
         return .None
     }
     match s.mode {
-        .Add | .EditField(_) => input_key(code),
+        .Form => form_key(code, mods),
         .ConfirmDelete => confirm_key(code),
-        .Browse | .ItemSelected => browse_key(code),
+        .ItemSelected => {
+            if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
+            browse_key(code)
+        }
+        .Browse => browse_key(code),
     }
 }
 
-priv fn input_key(code: u32) -> Option<Msg> {
+priv fn form_key(code: u32, mods: u8) -> Option<Msg> {
+    if code == terminal.KEY_TAB {
+        return .Some(if (mods & terminal.MOD_SHIFT) != 0 { .TabBack } else { .Tab })
+    }
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
     if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
@@ -71,10 +79,10 @@ priv fn browse_key(code: u32) -> Option<Msg> {
     if code == terminal.KEY_ENTER { return .Some(.SelectToggle) }
     if code == 'a' { return .Some(.BeginAdd) }
     if code == 'd' { return .Some(.AskDelete) }
-    if code == 'r' { return .Some(.EditName) }
-    if code == 'c' { return .Some(.EditCost) }
-    if code == 'q' { return .Some(.EditQuantity) }
-    if code == 's' { return .Some(.EditSupplier) }
+    if code == 'r' { return .Some(.EditField(.Name)) }
+    if code == 'c' { return .Some(.EditField(.Cost)) }
+    if code == 'q' { return .Some(.EditField(.Quantity)) }
+    if code == 's' { return .Some(.EditField(.Supplier)) }
     if code == 'S' { return .Some(.Save) }
     if code == 'L' { return .Some(.Load) }
     if code == 'Q' { return .Some(.Quit) }
@@ -103,10 +111,9 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .SelectToggle => toggle_select(mut s),
         .BeginAdd => begin_add(mut s),
         .AskDelete => ask_delete_with_hint(mut s),
-        .EditName => edit_field_with_hint(mut s, .Name),
-        .EditCost => edit_field_with_hint(mut s, .Cost),
-        .EditQuantity => edit_field_with_hint(mut s, .Quantity),
-        .EditSupplier => edit_field_with_hint(mut s, .Supplier),
+        .EditField(f) => edit_field_with_hint(mut s, f),
+        .Tab => focus_field(mut s, 1),
+        .TabBack => focus_field(mut s, -1),
         .ConfirmYes => delete_selected(mut s),
         .Commit => { let _ = commit(mut s) }
         .Cancel => cancel(mut s),

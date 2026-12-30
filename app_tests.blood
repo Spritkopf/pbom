@@ -30,10 +30,10 @@ test "browse keys map to messages" {
     assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.SelectToggle)
     assert key_to_msg(s, key('a')) is .Some(.BeginAdd)
     assert key_to_msg(s, key('d')) is .Some(.AskDelete)
-    assert key_to_msg(s, key('r')) is .Some(.EditName)
-    assert key_to_msg(s, key('c')) is .Some(.EditCost)
-    assert key_to_msg(s, key('q')) is .Some(.EditQuantity)
-    assert key_to_msg(s, key('s')) is .Some(.EditSupplier)
+    assert key_to_msg(s, key('r')) is .Some(.EditField(.Name))
+    assert key_to_msg(s, key('c')) is .Some(.EditField(.Cost))
+    assert key_to_msg(s, key('q')) is .Some(.EditField(.Quantity))
+    assert key_to_msg(s, key('s')) is .Some(.EditField(.Supplier))
     assert key_to_msg(s, key('S')) is .Some(.Save)
     assert key_to_msg(s, key('L')) is .Some(.Load)
     assert key_to_msg(s, key('Q')) is .Some(.Quit)
@@ -55,16 +55,19 @@ test "key release events are ignored" {
     assert key_to_msg(s, release(terminal.KEY_ENTER)) is .None
 }
 
-test "input mode types text and ignores navigation keys" {
+test "form mode types text, tabs fields, and ignores navigation keys" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
-        // In a form, letters are text — not shortcuts.
+        // In the form dialog, letters are text — not shortcuts.
         assert key_to_msg(s, key('a')) is .Some(.TypeChar('a'))
         assert key_to_msg(s, key('S')) is .Some(.TypeChar('S'))
         assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
         assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
         assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
+        // Tab cycles the focused field; Shift+Tab cycles backwards.
+        assert key_to_msg(s, key(terminal.KEY_TAB)) is .Some(.Tab)
+        assert key_to_msg(s, key_mods(terminal.KEY_TAB, terminal.MOD_SHIFT)) is .Some(.TabBack)
         // Functional keys from the kitty private-use block are not text.
         assert key_to_msg(s, key(57352)) is .None
         assert key_to_msg(s, key(0x08)) is .None
@@ -86,19 +89,21 @@ test "delete confirmation: y confirms, anything else cancels" {
     }
 }
 
-test "add form fills every stage and appends the item" {
+test "add form dialog fills fields via tab and appends the item" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
+        assert s.mode is .Form
         for c in "Washer".chars() { apply(mut s, .TypeChar(c)) }
-        assert s.draft.name.len() == 0 // still stage 0 until commit
-        apply(mut s, .Commit)
-        assert s.add_stage == 1
-        assert s.draft.name == "Washer"
+        apply(mut s, .Tab)
+        assert s.form.focus == 1
         for c in "2.5".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .Commit)
+        apply(mut s, .Tab)
+        apply(mut s, .TabBack) // back to cost, then forward again
+        assert s.form.focus == 1
+        apply(mut s, .Tab)
         for c in "7".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .Commit)
+        apply(mut s, .Tab)
         for c in "Usco".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Commit)
         assert s.items.len() == 3
@@ -112,15 +117,16 @@ test "add form fills every stage and appends the item" {
     }
 }
 
-test "add form rejects bad cost and stays open" {
+test "add form rejects bad cost, focuses it, and stays open" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
         for c in "Bolt".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .Commit)
+        apply(mut s, .Tab)
         for c in "-3".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Commit)
-        assert s.add_stage == 1
+        assert s.mode is .Form
+        assert s.form.focus == 1
         assert s.status == "cost must be a number >= 0"
         apply(mut s, .Cancel)
         assert s.mode is .Browse
@@ -128,16 +134,17 @@ test "add form rejects bad cost and stays open" {
     }
 }
 
-test "field edit rewrites the selected item" {
+test "field edit dialog rewrites the selected item" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .MoveDown)
         assert s.selected == 1
-        apply(mut s, .EditCost)
-        assert s.mode is .EditField(.Cost)
-        assert s.input == "0.25"
+        apply(mut s, .EditField(.Cost))
+        assert s.mode is .Form
+        assert s.form.focus == 1
+        assert s.form.cost == "0.25"
         // select-all replacement: clear then type
-        while s.input.len() > 0 { apply(mut s, .Backspace) }
+        while s.form.cost.len() > 0 { apply(mut s, .Backspace) }
         for c in "1.75".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Commit)
         assert s.items[1].cost == 1.75
@@ -145,13 +152,14 @@ test "field edit rewrites the selected item" {
     }
 }
 
-test "edit with empty input keeps the old value and warns" {
+test "edit with an empty name keeps the old value and warns" {
     provide { std.sys.MemFs } {
         let s = typed("")
-        apply(mut s, .EditName)
-        while s.input.len() > 0 { apply(mut s, .Backspace) }
+        apply(mut s, .EditField(.Name))
+        while s.form.name.len() > 0 { apply(mut s, .Backspace) }
         apply(mut s, .Commit)
-        assert s.mode is .EditField(.Name)
+        assert s.mode is .Form
+        assert s.form.focus == 0
         assert s.status == "name must not be empty"
         assert s.items[0].name == "Bolt"
     }
@@ -163,15 +171,19 @@ test "enter toggles the selected-item mode" {
         apply(mut s, .SelectToggle)
         assert s.mode is .ItemSelected
         assert s.status.contains("editing 'Bolt'")
-        // field shortcuts still work while selected
-        apply(mut s, .EditSupplier)
-        assert s.mode is .EditField(.Supplier)
+        // field shortcuts open the dialog focused on that field
+        apply(mut s, .EditField(.Supplier))
+        assert s.mode is .Form
+        assert s.form.focus == 3
+        // cancel returns to the selected-item mode...
+        apply(mut s, .Cancel)
+        assert s.mode is .ItemSelected
+        // ...and esc leaves it again
         apply(mut s, .Cancel)
         assert s.mode is .Browse
-        // and enter toggles off again from browse
+        // and enter toggles on from browse
         apply(mut s, .SelectToggle)
-        apply(mut s, .SelectToggle)
-        assert s.mode is .Browse
+        assert s.mode is .ItemSelected
     }
 }
 
@@ -215,7 +227,7 @@ test "dispatch maps quit and redraw" {
 test "empty list hints instead of opening editors" {
     provide { std.sys.MemFs } {
         let s = new_state()
-        apply(mut s, .EditName)
+        apply(mut s, .EditField(.Name))
         assert s.mode is .Browse
         assert s.status == "no items yet — press a to add one"
         apply(mut s, .AskDelete)
@@ -223,6 +235,6 @@ test "empty list hints instead of opening editors" {
         assert s.status == "no items to delete"
         // add still works on an empty list
         apply(mut s, .BeginAdd)
-        assert s.mode is .Add
+        assert s.mode is .Form
     }
 }

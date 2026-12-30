@@ -32,15 +32,45 @@ test "empty frame invites the user to add" {
     assert app.contains("0 items")
 }
 
-test "add form shows the current stage and typed text" {
+test "add dialog shows every field and the typed text" {
     provide { std.sys.MemFs } {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = new_state()
         apply(mut s, .BeginAdd)
         for c in "Bol".chars() { apply(mut s, .TypeChar(c)) }
         app.draw { mut v => draw(s, mut v) }
-        assert app.contains("name: Bol")
-        assert app.contains("step 1/4")
+        assert app.contains("new item")
+        assert app.contains("name")
+        assert app.contains("Bol")
+        assert app.contains("cost")
+        assert app.contains("quantity")
+        assert app.contains("supplier")
+        assert app.contains("next field")
+    }
+}
+
+test "edit dialog is prefilled and focused on the field" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .EditField(.Cost))
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("edit item")
+        assert app.contains("1.50") // Bolt's cost, prefilled
+        assert app.contains("Bolt") // name prefilled too
+    }
+}
+
+test "dialog shows validation errors inside the form" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .EditField(.Cost))
+        while s.form.cost.len() > 0 { apply(mut s, .Backspace) }
+        apply(mut s, .Commit)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("cost must be a number >= 0")
+        assert app.contains("edit item") // still open
     }
 }
 

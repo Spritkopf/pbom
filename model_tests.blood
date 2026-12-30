@@ -37,20 +37,19 @@ test "move_sel on empty list is a no-op" {
     assert s.selected == 0
 }
 
-test "add form walks stages and pushes the item" {
+test "add form fills every field and appends the item" {
     let s = new_state()
     begin_add(mut s)
-    assert (s.mode is .Add)
-    s.input = "Oak plank"
-    assert commit(mut s)
-    assert s.add_stage == 1
-    s.input = "12.5"
-    assert commit(mut s)
-    assert s.add_stage == 2
-    s.input = "4"
-    assert commit(mut s)
-    assert s.add_stage == 3
-    s.input = "TimberCo"
+    assert (s.mode is .Form)
+    assert s.form.focus == 0
+    assert s.form.target is .None
+    s.form.name = "Oak plank"
+    focus_field(mut s, 1)
+    s.form.cost = "12.5"
+    focus_field(mut s, 1)
+    s.form.quantity = "4"
+    focus_field(mut s, 1)
+    s.form.supplier = "TimberCo"
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 1
@@ -62,63 +61,101 @@ test "add form walks stages and pushes the item" {
     assert s.selected == 0
 }
 
-test "add form rejects invalid stages without advancing" {
+test "add form rejects invalid fields and focuses them" {
     let s = new_state()
     begin_add(mut s)
-    s.input = "   "
+    s.form.name = "   "
     assert !commit(mut s)
-    assert s.add_stage == 0
-    s.input = "Oak"
-    assert commit(mut s)
-    s.input = "-3"
+    assert s.form.focus == 0
+    assert (s.mode is .Form)
+    s.form.name = "Oak"
+    focus_field(mut s, 1)
+    s.form.cost = "-3"
     assert !commit(mut s)
+    assert s.form.focus == 1
     assert s.status.contains("cost")
-    s.input = "3"
-    assert commit(mut s)
-    s.input = "1.5"
+    s.form.cost = "3"
+    focus_field(mut s, 1) // -> quantity
+    s.form.quantity = "1.5"
     assert !commit(mut s)
-    assert s.add_stage == 2
+    assert s.form.focus == 2
+    s.form.quantity = "2"
+    focus_field(mut s, 1) // -> supplier
+    s.form.supplier = "Timber"
+    assert commit(mut s)
 }
 
-test "add form cancels back to browse" {
+test "add form cancels back to the mode it opened from" {
     let s = new_state()
     begin_add(mut s)
-    s.input = "half typed"
+    s.form.name = "half typed"
     cancel(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 0
-    assert s.input == ""
+    assert s.form.name == "half typed" // form data persists until the next open
 }
 
-test "edit field replaces the selected item's value" {
+test "tab cycles focus and wraps around" {
+    let s = new_state()
+    begin_add(mut s)
+    assert s.form.focus == 0
+    focus_field(mut s, 1)
+    assert s.form.focus == 1
+    focus_field(mut s, 1)
+    assert s.form.focus == 2
+    focus_field(mut s, 1)
+    assert s.form.focus == 3
+    focus_field(mut s, 1) // wraps to the first field
+    assert s.form.focus == 0
+    focus_field(mut s, -1) // wraps backwards to the last field
+    assert s.form.focus == 3
+}
+
+test "edit form is prefilled and focused on the requested field" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Cost)
-    assert (s.mode is .EditField(.Cost))
-    assert s.input == "1.00"
-    s.input = "9.99"
+    assert (s.mode is .Form)
+    assert s.form.focus == 1
+    assert s.form.target is .Some(0)
+    assert s.form.name == "a"
+    assert s.form.cost == "1.00"
+    assert s.form.quantity == "2"
+    assert s.form.supplier == "s"
+    s.form.cost = "9.99"
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items[0].cost == 9.99
 }
 
-test "edit field rejects invalid input and stays in edit mode" {
+test "edit form rejects invalid input and stays open" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Quantity)
-    s.input = "abc"
+    s.form.quantity = "abc"
     assert !commit(mut s)
-    assert (s.mode is .EditField(.Quantity))
+    assert (s.mode is .Form)
     assert s.items[0].quantity == 2
 }
 
-test "edit name rejects empty" {
+test "edit form rejects an empty name" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Name)
-    s.input = "  "
+    s.form.name = "  "
     assert !commit(mut s)
     assert s.items[0].name == "a"
+}
+
+test "edit form cancels back to the selected mode" {
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let s = state_with(items.to_vec())
+    toggle_select(mut s)
+    assert (s.mode is .ItemSelected)
+    begin_edit(mut s, .Name)
+    assert (s.mode is .Form)
+    cancel(mut s)
+    assert (s.mode is .ItemSelected)
 }
 
 test "delete removes the selected item and clamps" {
@@ -150,21 +187,31 @@ test "ask_delete without items stays in browse" {
     assert (s.mode is .Browse)
 }
 
-test "pop_char removes whole utf8 characters" {
+test "pop_char removes whole utf8 characters from the focused field" {
     let s = new_state()
     begin_add(mut s)
     push_char(mut s, 'a')
     push_char(mut s, '\u{e4}')
     push_char(mut s, 'b')
-    assert s.input == "a\u{e4}b"
+    assert s.form.name == "a\u{e4}b"
     pop_char(mut s)
-    assert s.input == "a\u{e4}"
+    assert s.form.name == "a\u{e4}"
     pop_char(mut s)
-    assert s.input == "a"
+    assert s.form.name == "a"
     pop_char(mut s)
-    assert s.input == ""
+    assert s.form.name == ""
     pop_char(mut s)
-    assert s.input == ""
+    assert s.form.name == ""
+}
+
+test "typing lands in the focused field only" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 2) // quantity
+    push_char(mut s, '7')
+    assert s.form.quantity == "7"
+    assert s.form.name == ""
+    assert s.form.cost == ""
 }
 
 test "fmt_money formats two decimals" {

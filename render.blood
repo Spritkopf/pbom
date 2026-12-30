@@ -21,6 +21,9 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
         draw_prompt(s, mut v)
         draw_hints(s, mut v)
     }
+    if s.mode is .Form {
+        draw_form_dialog(s, mut v)
+    }
 }
 
 priv fn draw_header(s: State, mut v: tui.View<Msg>) {
@@ -66,9 +69,11 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     }
 }
 
-/// The prompt line: add-form stage, field edit, delete confirmation, or the status message.
+/// The prompt line: delete confirmation or the status message. The modal form
+/// dialog carries its own text, so nothing is drawn there.
 priv fn draw_prompt(s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
+    if s.mode is .Form { return }
     let (text, fg, attrs) = prompt_parts(s, th)
     if text.len() == 0 { return }
     v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
@@ -78,18 +83,6 @@ priv fn draw_prompt(s: State, mut v: tui.View<Msg>) {
 
 priv fn prompt_parts(s: State, th: tui.Theme) -> (str, ui.tokens.PackedColor, u16) {
     match s.mode {
-        .Add => {
-            let stage = match s.add_stage {
-                0 => "name",
-                1 => "cost",
-                2 => "quantity",
-                _ => "supplier",
-            }
-            ("new item — ${stage}: ${s.input}_ (step ${std.text.show(s.add_stage + 1)}/4)", th.accent.foreground, th.accent.attributes)
-        }
-        .EditField(f) => {
-            ("edit ${field_label(f)}: ${s.input}_", th.accent.foreground, th.accent.attributes)
-        }
         .ConfirmDelete => (s.status.clone(), th.danger.foreground, th.danger.attributes),
         _ => {
             if s.status.len() == 0 {
@@ -101,17 +94,63 @@ priv fn prompt_parts(s: State, th: tui.Theme) -> (str, ui.tokens.PackedColor, u1
     }
 }
 
+/// The modal form dialog: one row per field (focused field highlighted with a
+/// block cursor), the current validation message, and a hint line.
+priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let title = match s.form.target {
+        .None => "new item",
+        .Some(_) => "edit item",
+    }
+    let overlay = tui.Overlay { width: .fixed(56), height: .Hug, backdrop: true, backdrop_alpha: 96 }
+    tui.kit.modal(mut v, "form", title, overlay) { mut v =>
+        draw_form_field(s, mut v, .Name, s.form.name.clone())
+        draw_form_field(s, mut v, .Cost, s.form.cost.clone())
+        draw_form_field(s, mut v, .Quantity, s.form.quantity.clone())
+        draw_form_field(s, mut v, .Supplier, s.form.supplier.clone())
+        if s.status.len() > 0 {
+            v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+                v.text(s.status.clone(), foreground: th.danger.foreground, attributes: th.danger.attributes)
+            }
+        }
+        let hints: Vec<tui.kit.KeyHint> = [
+            tui.kit.KeyHint { key: "tab", label: "next field" },
+            tui.kit.KeyHint { key: "enter", label: "save" },
+            tui.kit.KeyHint { key: "esc", label: "cancel" },
+        ]
+        tui.kit.key_hints(mut v, "form-hints", hints)
+    }
+}
+
+priv fn draw_form_field(s: State, mut v: tui.View<Msg>, f: Field, value: str) {
+    let th = v.theme()
+    let active = s.form.focus == field_index(f)
+    let lab_fg = if active { th.accent.foreground } else { th.quiet.foreground }
+    let lab_attrs = if active { th.accent.attributes } else { th.quiet.attributes }
+    let val_fg = if active { th.accent.foreground } else { th.text.foreground }
+    let val_attrs = if active { th.accent.attributes } else { th.text.attributes }
+    let shown = if active { "${value}\u{2595}" } else { value }
+    v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+        v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
+        v.text(shown, foreground: val_fg, attributes: val_attrs)
+    }
+}
+
+/// Right-pad a field label to the widest one ("quantity") so values align.
+priv fn pad_label(lab: str) -> str {
+    let out = lab.clone()
+    let n = out.len()
+    if n >= 8 { return out }
+    let padded = out
+    let i = n
+    while i < 8 { std.text.push_scalar(mut padded, ' '); i += 1 }
+    padded
+}
+
 /// Bottom row of keybinding hints, mode-aware.
 priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
     match s.mode {
-        .Add | .EditField(_) => {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "enter", label: "commit" },
-                tui.kit.KeyHint { key: "esc", label: "cancel" },
-                tui.kit.KeyHint { key: "bs", label: "delete char" },
-            ]
-            tui.kit.key_hints(mut v, "hints", hints)
-        }
+        .Form => {}
         .ConfirmDelete => {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "y", label: "confirm" },
