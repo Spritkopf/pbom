@@ -1,0 +1,5 @@
+Package {
+    name: "pbom"
+    version: "0.1.0"
+    entry: "pbom.main"
+}
