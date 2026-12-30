@@ -1,0 +1,228 @@
+/// Tests for the app layer: key decoding and message dispatch, driven without a terminal.
+namespace pbom
+
+priv fn key(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+}
+
+priv fn key_mods(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+priv fn release(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_RELEASE }
+}
+
+priv fn typed(s: str) -> State {
+    let items: Vec<Item> = [
+        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme" },
+        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Acme" },
+    ]
+    state_with(items)
+}
+
+test "browse keys map to messages" {
+    let s = typed("")
+    assert key_to_msg(s, key('j')) is .Some(.MoveDown)
+    assert key_to_msg(s, key('k')) is .Some(.MoveUp)
+    assert key_to_msg(s, key(terminal.KEY_DOWN)) is .Some(.MoveDown)
+    assert key_to_msg(s, key(terminal.KEY_UP)) is .Some(.MoveUp)
+    assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.SelectToggle)
+    assert key_to_msg(s, key('a')) is .Some(.BeginAdd)
+    assert key_to_msg(s, key('d')) is .Some(.AskDelete)
+    assert key_to_msg(s, key('r')) is .Some(.EditName)
+    assert key_to_msg(s, key('c')) is .Some(.EditCost)
+    assert key_to_msg(s, key('q')) is .Some(.EditQuantity)
+    assert key_to_msg(s, key('s')) is .Some(.EditSupplier)
+    assert key_to_msg(s, key('S')) is .Some(.Save)
+    assert key_to_msg(s, key('L')) is .Some(.Load)
+    assert key_to_msg(s, key('Q')) is .Some(.Quit)
+    assert key_to_msg(s, key('z')) is .None
+}
+
+test "ctrl-c quits and other ctrl chords are ignored" {
+    let s = typed("")
+    assert key_to_msg(s, key_mods('c', terminal.MOD_CTRL)) is .Some(.Quit)
+    assert key_to_msg(s, key_mods('C', terminal.MOD_CTRL)) is .Some(.Quit)
+    // Ctrl-A must not trigger the add shortcut.
+    assert key_to_msg(s, key_mods('a', terminal.MOD_CTRL)) is .None
+    assert key_to_msg(s, key_mods('j', terminal.MOD_ALT)) is .None
+}
+
+test "key release events are ignored" {
+    let s = typed("")
+    assert key_to_msg(s, release('q')) is .None
+    assert key_to_msg(s, release(terminal.KEY_ENTER)) is .None
+}
+
+test "input mode types text and ignores navigation keys" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        // In a form, letters are text — not shortcuts.
+        assert key_to_msg(s, key('a')) is .Some(.TypeChar('a'))
+        assert key_to_msg(s, key('S')) is .Some(.TypeChar('S'))
+        assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
+        assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
+        assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
+        // Functional keys from the kitty private-use block are not text.
+        assert key_to_msg(s, key(57352)) is .None
+        assert key_to_msg(s, key(0x08)) is .None
+    }
+}
+
+test "delete confirmation: y confirms, anything else cancels" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .AskDelete)
+        assert s.mode is .ConfirmDelete
+        assert key_to_msg(s, key('y')) is .Some(.ConfirmYes)
+        assert key_to_msg(s, key('Y')) is .Some(.ConfirmYes)
+        assert key_to_msg(s, key('n')) is .Some(.Cancel)
+        assert key_to_msg(s, key('j')) is .Some(.Cancel)
+        apply(mut s, .ConfirmYes)
+        assert s.items.len() == 1
+        assert s.mode is .Browse
+    }
+}
+
+test "add form fills every stage and appends the item" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        for c in "Washer".chars() { apply(mut s, .TypeChar(c)) }
+        assert s.draft.name.len() == 0 // still stage 0 until commit
+        apply(mut s, .Commit)
+        assert s.add_stage == 1
+        assert s.draft.name == "Washer"
+        for c in "2.5".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        for c in "7".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        for c in "Usco".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        assert s.items.len() == 3
+        let last = s.items[2]
+        assert last.name == "Washer"
+        assert last.cost == 2.5
+        assert last.quantity == 7
+        assert last.supplier == "Usco"
+        assert s.mode is .Browse
+        assert s.selected == 2
+    }
+}
+
+test "add form rejects bad cost and stays open" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        for c in "Bolt".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        for c in "-3".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        assert s.add_stage == 1
+        assert s.status == "cost must be a number >= 0"
+        apply(mut s, .Cancel)
+        assert s.mode is .Browse
+        assert s.items.len() == 2
+    }
+}
+
+test "field edit rewrites the selected item" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .MoveDown)
+        assert s.selected == 1
+        apply(mut s, .EditCost)
+        assert s.mode is .EditField(.Cost)
+        assert s.input == "0.25"
+        // select-all replacement: clear then type
+        while s.input.len() > 0 { apply(mut s, .Backspace) }
+        for c in "1.75".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        assert s.items[1].cost == 1.75
+        assert s.mode is .Browse
+    }
+}
+
+test "edit with empty input keeps the old value and warns" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .EditName)
+        while s.input.len() > 0 { apply(mut s, .Backspace) }
+        apply(mut s, .Commit)
+        assert s.mode is .EditField(.Name)
+        assert s.status == "name must not be empty"
+        assert s.items[0].name == "Bolt"
+    }
+}
+
+test "enter toggles the selected-item mode" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .SelectToggle)
+        assert s.mode is .ItemSelected
+        assert s.status.contains("editing 'Bolt'")
+        // field shortcuts still work while selected
+        apply(mut s, .EditSupplier)
+        assert s.mode is .EditField(.Supplier)
+        apply(mut s, .Cancel)
+        assert s.mode is .Browse
+        // and enter toggles off again from browse
+        apply(mut s, .SelectToggle)
+        apply(mut s, .SelectToggle)
+        assert s.mode is .Browse
+    }
+}
+
+test "save writes the toml file and load restores it" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .Save)
+        assert s.status.contains("saved 2 items")
+        // mutate, then load back
+        apply(mut s, .AskDelete)
+        apply(mut s, .ConfirmYes)
+        assert s.items.len() == 1
+        apply(mut s, .Load)
+        assert s.items.len() == 2
+        assert s.items[0].name == "Bolt"
+        assert s.items[1].supplier == "Acme"
+        assert s.status.contains("loaded 2 items")
+    }
+}
+
+test "load of a missing file reports on the status line" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        apply(mut s, .Load)
+        assert s.status.contains("could not read")
+        assert s.items.len() == 0
+    }
+}
+
+test "dispatch maps quit and redraw" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        assert dispatch(mut s, .MoveDown) is tui.Action.Redraw
+        assert dispatch(mut s, .Quit) is tui.Action.Quit
+        // handle_event ignores unknown keys
+        assert handle_event(mut s, key('z')) is tui.Action.None
+        assert handle_event(mut s, key('Q')) is tui.Action.Quit
+    }
+}
+
+test "empty list hints instead of opening editors" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        apply(mut s, .EditName)
+        assert s.mode is .Browse
+        assert s.status == "no items yet — press a to add one"
+        apply(mut s, .AskDelete)
+        assert s.mode is .Browse
+        assert s.status == "no items to delete"
+        // add still works on an empty list
+        apply(mut s, .BeginAdd)
+        assert s.mode is .Add
+    }
+}

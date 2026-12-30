@@ -1,0 +1,144 @@
+/// Screen rendering for pbom: pure state-to-view drawing. No effects, no mutation
+/// of the model — everything here reads `State` and emits view nodes.
+namespace pbom
+
+/// Column layout for the materials table.
+priv fn table_cols() -> Vec<tui.kit.TableCol> {
+    let cols: Vec<tui.kit.TableCol> = [
+        tui.kit.TableCol { title: "name", width: .Fill, align: .Start, sortable: false },
+        tui.kit.TableCol { title: "cost", width: .Fixed { cells: 10 }, align: .End, sortable: false },
+        tui.kit.TableCol { title: "qty", width: .Fixed { cells: 6 }, align: .End, sortable: false },
+        tui.kit.TableCol { title: "supplier", width: .Fill, align: .Start, sortable: false },
+    ]
+    cols
+}
+
+/// Draw the whole screen from the state.
+pub fn draw(s: State, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: .all(1), gap: 1 }) { mut v =>
+        draw_header(s, mut v)
+        draw_table(s, mut v)
+        draw_prompt(s, mut v)
+        draw_hints(s, mut v)
+    }
+}
+
+priv fn draw_header(s: State, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let total = fmt_money(total_cost(s.items))
+    let summary = "${std.text.show(s.items.len())} items · total ${total}"
+    v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+        v.text("pbom — project bill of materials", foreground: th.title.foreground, attributes: th.title.attributes, bold: true)
+        v.spacer(.Fill, .fixed(1))
+        v.text(summary, foreground: th.quiet.foreground, attributes: th.quiet.attributes)
+    }
+}
+
+priv fn draw_table(s: State, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let cols = table_cols()
+    let ts = tui.kit.TableState.new()
+    // Chrome around the table: padding, title row, header row, prompt row, hints row.
+    let chrome: u16 = 9u16
+    let avail = if v.height() > chrome { v.height() - chrome } else { 1u16 }
+    let view_rows = avail.to_u64()
+    ts.selected = s.selected
+    ts.clamp(s.items.len(), view_rows)
+    let (first, _) = ts.visible_bounds(s.items.len(), view_rows)
+
+    tui.kit.table_header(mut v, "th", cols, ts, 2)
+    if s.items.len() == 0 {
+        v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
+            v.text("no items yet — press a to add one", foreground: th.faint.foreground, attributes: th.faint.attributes)
+        }
+        return
+    }
+    let last = if first + view_rows < s.items.len() { first + view_rows } else { s.items.len() }
+    for i in first..last {
+        let it = s.items[i]
+        let selected = i == s.selected
+        tui.kit.table_row(mut v, i, selected, 2) { mut v =>
+            tui.kit.table_cell(mut v, it.name.clone(), cols[0], th.text.foreground, th.text.attributes)
+            tui.kit.table_cell(mut v, fmt_money(it.cost), cols[1], th.text.foreground, th.text.attributes)
+            tui.kit.table_cell(mut v, std.text.show(it.quantity), cols[2], th.text.foreground, th.text.attributes)
+            tui.kit.table_cell(mut v, it.supplier.clone(), cols[3], th.quiet.foreground, th.quiet.attributes)
+        }
+    }
+}
+
+/// The prompt line: add-form stage, field edit, delete confirmation, or the status message.
+priv fn draw_prompt(s: State, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let (text, fg, attrs) = prompt_parts(s, th)
+    if text.len() == 0 { return }
+    v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
+        v.text(text, foreground: fg, attributes: attrs, bold: true)
+    }
+}
+
+priv fn prompt_parts(s: State, th: tui.Theme) -> (str, ui.tokens.PackedColor, u16) {
+    match s.mode {
+        .Add => {
+            let stage = match s.add_stage {
+                0 => "name",
+                1 => "cost",
+                2 => "quantity",
+                _ => "supplier",
+            }
+            ("new item — ${stage}: ${s.input}_ (step ${std.text.show(s.add_stage + 1)}/4)", th.accent.foreground, th.accent.attributes)
+        }
+        .EditField(f) => {
+            ("edit ${field_label(f)}: ${s.input}_", th.accent.foreground, th.accent.attributes)
+        }
+        .ConfirmDelete => (s.status.clone(), th.danger.foreground, th.danger.attributes),
+        _ => {
+            if s.status.len() == 0 {
+                ("", th.text.foreground, th.text.attributes)
+            } else {
+                (s.status.clone(), th.ok.foreground, th.ok.attributes)
+            }
+        }
+    }
+}
+
+/// Bottom row of keybinding hints, mode-aware.
+priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
+    match s.mode {
+        .Add | .EditField(_) => {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "enter", label: "commit" },
+                tui.kit.KeyHint { key: "esc", label: "cancel" },
+                tui.kit.KeyHint { key: "bs", label: "delete char" },
+            ]
+            tui.kit.key_hints(mut v, "hints", hints)
+        }
+        .ConfirmDelete => {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "y", label: "confirm" },
+                tui.kit.KeyHint { key: "n/esc", label: "cancel" },
+            ]
+            tui.kit.key_hints(mut v, "hints", hints)
+        }
+        .ItemSelected => {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "j/k", label: "move" },
+                tui.kit.KeyHint { key: "r/c/q/s", label: "edit field" },
+                tui.kit.KeyHint { key: "d", label: "delete" },
+                tui.kit.KeyHint { key: "esc", label: "back" },
+            ]
+            tui.kit.key_hints(mut v, "hints", hints)
+        }
+        .Browse => {
+            let hints: Vec<tui.kit.KeyHint> = [
+                tui.kit.KeyHint { key: "a", label: "add" },
+                tui.kit.KeyHint { key: "j/k", label: "move" },
+                tui.kit.KeyHint { key: "enter", label: "select" },
+                tui.kit.KeyHint { key: "d", label: "delete" },
+                tui.kit.KeyHint { key: "r/c/q/s", label: "edit" },
+                tui.kit.KeyHint { key: "S/L", label: "save/load" },
+                tui.kit.KeyHint { key: "Q", label: "quit" },
+            ]
+            tui.kit.key_hints(mut v, "hints", hints)
+        }
+    }
+}

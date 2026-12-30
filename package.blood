@@ -2,8 +2,12 @@ Package {
     name: "pbom"
     version: "0.1.0"
     entry: "pbom.main"
-    deps: [Dep { name: "toml", source: .Blood }, Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }],
-    grants: [
-        Grant { via: ["tui", "terminal"], source: .Blood, caps: [.Env], allow_ffi: true }
-    ]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "toml", source: .Blood },
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Blood },
+    ],
+    grants: []
 }

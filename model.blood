@@ -18,6 +18,8 @@ pub enum Field { Name, Cost, Quantity, Supplier }
 @derive(Copy)
 pub enum Mode {
     Browse,
+    /// An item is selected with Enter; field shortcuts edit it until Esc.
+    ItemSelected,
     Add,
     EditField(Field),
     ConfirmDelete,
@@ -70,6 +72,19 @@ pub fn move_sel(mut s: State, delta: i64) {
     if next < 0 { next = 0 }
     if next >= n { next = n - 1 }
     s.selected = next.to_u64()
+}
+
+/// Enter in browse mode toggles the selected-item state on the cursor row.
+pub fn toggle_select(mut s: State) {
+    if s.items.len() == 0 { return }
+    if s.mode is .Browse {
+        s.mode = .ItemSelected
+        let name = s.items[s.selected].name.clone()
+        s.status = "editing '${name}' — r/c/q/s edit fields, d deletes, esc back"
+    } else if s.mode is .ItemSelected {
+        s.mode = .Browse
+        s.status = ""
+    }
 }
 
 pub fn begin_add(mut s: State) {

@@ -23,11 +23,13 @@ Dep { name: "toml", source: .Blood }
 
 | File | Contents |
 |---|---|
-| `package.blood` | manifest + deps |
-| `main.blood` | entry point: load file, build state, run TUI loop |
-| `model.blood` | `Item` struct, `Bom` state (list, selection, mode), pure mutations |
+| `package.blood` | manifest + deps (`toml`, `tui`, `terminal`, `ui.tokens`) |
+| `main.blood` | entry point: runtime wiring, auto-load `pbom.toml` at start |
+| `model.blood` | `Item` struct, `State` (list, selection, mode), pure mutations |
+| `app.blood` | `Msg` enum, key decoding, dispatch (messages → model + IO) |
 | `persist.blood` | TOML encode/decode for `Vec<Item>` |
-| `render.blood` | draw functions (table, forms, status line) |
+| `render.blood` | draw functions (table, prompts, hints) |
+| `*_tests.blood` | unit tests: model, persist, app dispatch, render (TestApp) |
 
 Keep model/persist free of TUI types so they are unit-testable; render/draw isolated.
 
@@ -116,15 +118,15 @@ supplier = "TimberCo"
 
 ## 8. Milestones
 
-1. **Scaffold**: add deps, define `Item`/`State`/`Msg`, model unit tests pass.
-2. **Persistence**: TOML encode/decode + round-trip tests; auto-load on start.
-3. **Browse UI**: table render, navigation, quit — runnable app.
-4. **Mutations**: add form, delete w/ confirm, field edits (`r/c/q/s`) with validation.
-5. **Save/load shortcuts** (`S`/`L`) wired to persist module.
-6. **Polish**: column widths, status messages, empty-list state; final check/lint/test/build.
+1. ✅ **Scaffold**: add deps, define `Item`/`State`/`Msg`, model unit tests pass.
+2. ✅ **Persistence**: TOML encode/decode + round-trip tests; auto-load on start.
+3. ✅ **Browse UI**: table render, navigation, quit — runnable app.
+4. ✅ **Mutations**: add form, delete w/ confirm, field edits (`r/c/q/s`) with validation.
+5. ✅ **Save/load shortcuts** (`S`/`L`) wired to persist module.
+6. ✅ **Polish**: column widths, status messages, empty-list state; final check/lint/test/build.
 
 ## Open questions (defaults chosen)
 
-- Save path: prompt with default `pbom.toml`, or always `pbom.toml` in cwd? → prompt w/ default.
+- Save path: prompt with default `pbom.toml`, or always `pbom.toml` in cwd? → decided: fixed `pbom.toml` in cwd (per AGENTS.md; no path prompt).
 - Quantity integer vs. fractional (e.g. 2.5 m of cable)? → integer for now.
 - Duplicate names allowed / merge on add? → allowed, no merging.

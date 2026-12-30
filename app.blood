@@ -1,0 +1,153 @@
+/// App-level wiring: the message type every transition flows through, key decoding,
+/// and the dispatch from messages to pure model transitions (plus save/load IO).
+namespace pbom
+
+/// Everything that can happen in the UI. All state changes go through `apply`,
+/// so tests can drive the app without a terminal.
+@derive(Copy)
+pub enum Msg {
+    MoveUp,
+    MoveDown,
+    /// Enter: toggle the selected-item state on the cursor row.
+    SelectToggle,
+    BeginAdd,
+    AskDelete,
+    EditName,
+    EditCost,
+    EditQuantity,
+    EditSupplier,
+    /// y in the delete confirmation.
+    ConfirmYes,
+    /// Enter while typing: commit the current input stage.
+    Commit,
+    /// Esc (or n in the confirmation): abandon the current mode.
+    Cancel,
+    /// A printable Unicode scalar typed while a form is open.
+    TypeChar(u32),
+    Backspace,
+    Save,
+    Load,
+    Quit,
+}
+
+/// Decode one key event into a message for the current mode. `.None` means ignore.
+///
+/// `code` is what the key types (a Unicode scalar, so shift+s types 'S'), or a
+/// `KEY_*` functional code; key-release events are ignored.
+pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
+    let .Key { code, mods, kind, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE { return .None }
+    // Ctrl-C quits; shift stays allowed so shifted letters type their scalar.
+    let plain_mods: u8 = terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER
+    if (mods & plain_mods) != 0 {
+        if mods & terminal.MOD_CTRL != 0 && (code == 'c' || code == 'C') { return .Some(.Quit) }
+        return .None
+    }
+    match s.mode {
+        .Add | .EditField(_) => input_key(code),
+        .ConfirmDelete => confirm_key(code),
+        .Browse | .ItemSelected => browse_key(code),
+    }
+}
+
+priv fn input_key(code: u32) -> Option<Msg> {
+    if code == terminal.KEY_ENTER { return .Some(.Commit) }
+    if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
+    if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
+    // Printable text; functional keys live in the kitty private-use block (>= 57348).
+    if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
+    .None
+}
+
+priv fn confirm_key(code: u32) -> Option<Msg> {
+    if code == 'y' || code == 'Y' { return .Some(.ConfirmYes) }
+    // n, esc, or anything else cancels (matches the confirmation prompt text).
+    .Some(.Cancel)
+}
+
+priv fn browse_key(code: u32) -> Option<Msg> {
+    if code == terminal.KEY_UP || code == 'k' { return .Some(.MoveUp) }
+    if code == terminal.KEY_DOWN || code == 'j' { return .Some(.MoveDown) }
+    if code == terminal.KEY_ENTER { return .Some(.SelectToggle) }
+    if code == 'a' { return .Some(.BeginAdd) }
+    if code == 'd' { return .Some(.AskDelete) }
+    if code == 'r' { return .Some(.EditName) }
+    if code == 'c' { return .Some(.EditCost) }
+    if code == 'q' { return .Some(.EditQuantity) }
+    if code == 's' { return .Some(.EditSupplier) }
+    if code == 'S' { return .Some(.Save) }
+    if code == 'L' { return .Some(.Load) }
+    if code == 'Q' { return .Some(.Quit) }
+    .None
+}
+
+/// One UI event: decode it, apply the message, and decide the runtime action.
+pub fn handle_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+    let .Some(msg) = key_to_msg(s, ev) else { return tui.Action.None }
+    dispatch(mut s, msg)
+}
+
+/// Apply one message and map the result to a runtime action (Quit ends the run).
+pub fn dispatch(mut s: State, msg: Msg) -> tui.Action needs { std.sys.Fs } {
+    if msg is .Quit { return tui.Action.Quit }
+    apply(mut s, msg)
+    tui.Action.Redraw
+}
+
+/// Apply one message to the state. Save/Load touch the filesystem; everything
+/// else delegates to the pure transitions in `model.blood`.
+pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
+    match msg {
+        .MoveUp => move_sel(mut s, -1),
+        .MoveDown => move_sel(mut s, 1),
+        .SelectToggle => toggle_select(mut s),
+        .BeginAdd => begin_add(mut s),
+        .AskDelete => ask_delete_with_hint(mut s),
+        .EditName => edit_field_with_hint(mut s, .Name),
+        .EditCost => edit_field_with_hint(mut s, .Cost),
+        .EditQuantity => edit_field_with_hint(mut s, .Quantity),
+        .EditSupplier => edit_field_with_hint(mut s, .Supplier),
+        .ConfirmYes => delete_selected(mut s),
+        .Commit => { let _ = commit(mut s) }
+        .Cancel => cancel(mut s),
+        .TypeChar(c) => push_char(mut s, c),
+        .Backspace => pop_char(mut s),
+        .Save => do_save(mut s),
+        .Load => do_load(mut s),
+        .Quit => {}
+    }
+}
+
+priv fn ask_delete_with_hint(mut s: State) {
+    if s.items.len() == 0 {
+        s.status = "no items to delete"
+        return
+    }
+    ask_delete(mut s)
+}
+
+priv fn edit_field_with_hint(mut s: State, f: Field) {
+    if s.items.len() == 0 {
+        s.status = "no items yet — press a to add one"
+        return
+    }
+    begin_edit(mut s, f)
+}
+
+priv fn do_save(mut s: State) needs { std.sys.Fs } {
+    match save(DEFAULT_FILE, s.items.clone()) {
+        .Ok(msg) => s.status = msg,
+        .Err(msg) => s.status = msg,
+    }
+}
+
+priv fn do_load(mut s: State) needs { std.sys.Fs } {
+    match load(DEFAULT_FILE) {
+        .Ok(items) => {
+            let n = items.len()
+            s = state_with(items)
+            s.status = "loaded ${std.text.show(n)} items from ${DEFAULT_FILE}"
+        }
+        .Err(msg) => s.status = msg,
+    }
+}

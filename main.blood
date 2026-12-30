@@ -1,13 +1,41 @@
+/// Entry point for pbom: wires the model, the TUI runtime, and the host services.
 namespace pbom
 
-pub fn greet() -> str {
-    "hello from pbom\n"
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        let config = tui.RunConfig { title: "pbom" }
+        let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(16)
+        defer std.sync.Channel.release(inbox)
+
+        let s = startup_state()
+        let status = tui.run(
+            mut rt, mut s, config, wake, inbox,
+            { mut st, mut v => draw(st, mut v) },
+            { mut st, move msg => dispatch(mut st, msg) },
+            { mut st, ev, _ => handle_event(mut st, ev) },
+        )
+        if status == 0 { 0 } else { 1 }
+    }
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
-
-test "greets" {
-    assert greet() == "hello from pbom\n"
+/// Initial state: auto-load pbom.toml from the working directory when it exists.
+priv fn startup_state() -> State needs { std.sys.Fs } {
+    let s = new_state()
+    let exists = std.sys.Fs.exists(DEFAULT_FILE) catch { std.sys.IoError { .. } => false }
+    if !exists { return s }
+    match load(DEFAULT_FILE) {
+        .Ok(items) => {
+            let n = items.len()
+            let loaded = state_with(items)
+            loaded.status = "loaded ${std.text.show(n)} items from ${DEFAULT_FILE}"
+            loaded
+        }
+        .Err(msg) => {
+            s.status = msg
+            s
+        }
+    }
 }

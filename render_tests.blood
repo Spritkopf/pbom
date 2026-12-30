@@ -1,0 +1,76 @@
+/// Render tests: draw the app into a tui.TestApp harness and assert on the frame text.
+namespace pbom
+
+priv fn sample() -> State {
+    let items: Vec<Item> = [
+        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme" },
+        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Usco" },
+    ]
+    state_with(items)
+}
+
+test "browse frame lists every item and the total" {
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let s = sample()
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Bolt")
+    assert app.contains("1.50")
+    assert app.contains("Acme")
+    assert app.contains("Nut")
+    assert app.contains("0.25")
+    assert app.contains("Usco")
+    // 2 items, total 1.5*10 + 0.25*40 = 15 + 10 = 25.00
+    assert app.contains("2 items")
+    assert app.contains("25.00")
+}
+
+test "empty frame invites the user to add" {
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let s = new_state()
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("no items yet")
+    assert app.contains("0 items")
+}
+
+test "add form shows the current stage and typed text" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = new_state()
+        apply(mut s, .BeginAdd)
+        for c in "Bol".chars() { apply(mut s, .TypeChar(c)) }
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("name: Bol")
+        assert app.contains("step 1/4")
+    }
+}
+
+test "delete confirmation shows the danger prompt" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .AskDelete)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("delete 'Bolt'")
+        assert app.contains("y confirms")
+    }
+}
+
+test "selected-item status renders on the prompt line" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .MoveDown)
+        apply(mut s, .SelectToggle)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("editing 'Nut'")
+    }
+}
+
+test "hints reflect the current mode" {
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let s = sample()
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("add")
+    assert app.contains("save/load")
+    assert app.contains("quit")
+}
