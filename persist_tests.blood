@@ -1,0 +1,115 @@
+/// Tests for TOML encode/decode and file persistence.
+namespace pbom
+
+test "encode writes [[item]] tables" {
+    let items = [Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" }]
+    let text = encode(items.to_vec())
+    assert text.contains("[[item]]")
+    assert text.contains("name = \"Oak plank\"")
+    assert text.contains("cost = 12.5")
+    assert text.contains("quantity = 4")
+    assert text.contains("supplier = \"TimberCo\"")
+}
+
+test "encode escapes special characters" {
+    let items = [Item { name: "a \"quoted\" name", cost: 1.0, quantity: 1, supplier: "back\\slash" }]
+    let text = encode(items.to_vec())
+    let .Ok(back) = decode(text) else { assert false }
+    assert back.len() == 1u64
+    assert back[0].name == "a \"quoted\" name"
+    assert back[0].supplier == "back\\slash"
+}
+
+test "encode keeps whole floats as floats" {
+    let items = [Item { name: "x", cost: 12.0, quantity: 1, supplier: "" }]
+    let text = encode(items.to_vec())
+    assert text.contains("cost = 12.0")
+}
+
+test "round trip preserves items" {
+    let items = [
+        Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" },
+        Item { name: "Steel bolt", cost: 0.25, quantity: 100, supplier: "MetalWorks" },
+        Item { name: "Ünïcødé widget", cost: 999999.99, quantity: 0, supplier: "" },
+    ]
+    let text = encode(items.to_vec())
+    let .Ok(back) = decode(text) else { assert false }
+    assert back.len() == 3u64
+    assert back[0].name == "Oak plank"
+    assert back[0].cost == 12.5
+    assert back[0].quantity == 4
+    assert back[0].supplier == "TimberCo"
+    assert back[1].name == "Steel bolt"
+    assert back[1].cost == 0.25
+    assert back[1].quantity == 100
+    assert back[2].name == "Ünïcødé widget"
+    assert back[2].cost == 999999.99
+    assert back[2].supplier == ""
+}
+
+test "decode accepts integer cost as float" {
+    let text = "[[item]]\nname = \"x\"\ncost = 3\nquantity = 1\nsupplier = \"s\"\n"
+    let .Ok(items) = decode(text) else { assert false }
+    assert items[0].cost == 3.0
+}
+
+test "decode empty document gives no items" {
+    let .Ok(items) = decode("") else { assert false }
+    assert items.len() == 0u64
+}
+
+test "decode rejects malformed toml" {
+    let .Err(msg) = decode("this is not toml = = =") else { assert false }
+    assert msg.contains("toml error")
+}
+
+test "decode rejects missing item tables" {
+    let .Err(msg) = decode("[other]\nx = 1\n") else { assert false }
+    assert msg.contains("[[item]]")
+}
+
+test "decode rejects item with missing fields" {
+    let .Err(msg) = decode("[[item]]\nname = \"x\"\ncost = 1.0\nquantity = 2\n") else { assert false }
+    assert msg.contains("supplier")
+}
+
+test "decode rejects negative quantity" {
+    let text = "[[item]]\nname = \"x\"\ncost = 1.0\nquantity = -2\nsupplier = \"s\"\n"
+    let .Err(msg) = decode(text) else { assert false }
+    assert msg.contains("quantity")
+}
+
+test "decode rejects non-string name" {
+    let text = "[[item]]\nname = 5\ncost = 1.0\nquantity = 2\nsupplier = \"s\"\n"
+    let .Err(msg) = decode(text) else { assert false }
+    assert msg.contains("name")
+}
+
+test "save and load round-trip through memory fs" {
+    provide { std.sys.MemFs } {
+        let items = [Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" }]
+        let .Ok(msg) = save(DEFAULT_FILE, move items.to_vec()) else { assert false }
+        assert msg.contains("saved 1 items")
+        let .Ok(back) = load(DEFAULT_FILE) else { assert false }
+        assert back.len() == 1u64
+        assert back[0].name == "Oak plank"
+        assert back[0].cost == 12.5
+        assert back[0].quantity == 4
+        assert back[0].supplier == "TimberCo"
+    }
+}
+
+test "load of missing file reports an error" {
+    provide { std.sys.MemFs } {
+        let .Err(msg) = load("nope.toml") else { assert false }
+        assert msg.contains("could not read")
+    }
+}
+
+test "load of invalid utf8 reports an error" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("bad.toml", b"\xff\xfe garbage")?
+        let .Err(msg) = load("bad.toml") else { assert false }
+        assert msg.contains("UTF-8")
+    }
+}

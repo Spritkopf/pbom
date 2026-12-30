@@ -1,0 +1,92 @@
+/// TOML persistence for pbom: encode items to TOML text and decode it back.
+/// File IO lives here too, mapped to plain `str` error messages for the status line.
+namespace pbom
+
+pub const DEFAULT_FILE: str = "pbom.toml"
+
+/// Encode items as a TOML document of `[[item]]` tables.
+pub fn encode(items: Vec<Item>) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        let it = items[i]
+        if i > 0 { out.push("\n") }
+        out.push("[[item]]\n")
+        out.push("name = ")
+        out.push(toml.format_toml_string(it.name))
+        out.push("\ncost = ")
+        out.push(fmt_toml_float(it.cost))
+        out.push("\nquantity = ")
+        std.text.push_u64(mut out, it.quantity)
+        out.push("\nsupplier = ")
+        out.push(toml.format_toml_string(it.supplier))
+        out.push("\n")
+    }
+    out
+}
+
+/// A TOML float literal always keeps a decimal point so readers see a float, not an int.
+priv fn fmt_toml_float(x: f64) -> str {
+    let s = std.text.show(x)
+    if s.contains(".") || s.contains("e") || s.contains("E") || s.contains("inf") || s.contains("nan") {
+        return s
+    }
+    let out = s
+    out.push(".0")
+    out
+}
+
+/// Decode a TOML document of `[[item]]` tables into items.
+/// Errors are human-readable messages suitable for the status line.
+pub fn decode(text: str) -> Result<Vec<Item>, str> {
+    let root = toml.parse(text) catch {
+        toml.Error { line, col, msg, .. } => return .Err("toml error at line ${line} col ${col}: ${msg}")
+    }
+    let .Table(entries) = root else { return .Err("root is not a table") }
+    if entries.len() == 0 { return .Ok([]) }
+    let .Some(arr) = root.get_array("item") else {
+        return .Err("no [[item]] tables found")
+    }
+    let items: Vec<Item> = []
+    for i in 0..arr.len() {
+        let entry = arr[i]
+        let at = "item ${i + 1}"
+        let .Some(name) = entry.get_str("name") else {
+            return .Err("${at}: missing or non-string 'name'")
+        }
+        let cost = match entry.get_float("cost") {
+            .Some(c) => c,
+            .None => match entry.get_int("cost") {
+                .Some(n) => n.to_f64(),
+                .None => return .Err("${at}: missing or non-numeric 'cost'"),
+            },
+        }
+        let .Some(q) = entry.get_int("quantity") else {
+            return .Err("${at}: missing or non-integer 'quantity'")
+        }
+        if q < 0 { return .Err("${at}: 'quantity' must be >= 0") }
+        let .Some(supplier) = entry.get_str("supplier") else {
+            return .Err("${at}: missing or non-string 'supplier'")
+        }
+        items.push(Item { name, cost, quantity: q.to_u64(), supplier })
+    }
+    .Ok(items)
+}
+
+/// Read and decode the TOML file at `path`. Missing file is an error message.
+pub fn load(path: str) -> Result<Vec<Item>, str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err("could not read ${path}"),
+        std.Malformed { .. } => return .Err("${path} is not valid UTF-8"),
+    }
+    decode(text)
+}
+
+/// Encode `items` and write them atomically to `path`. Ok carries a status message.
+pub fn save(path: str, move items: Vec<Item>) -> Result<str, str> needs { std.sys.Fs } {
+    let text = encode(items)
+    let bytes = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic(path, bytes) catch {
+        std.sys.IoError { .. } => return .Err("could not write ${path}")
+    }
+    .Ok("saved ${std.text.show(items.len())} items to ${path}")
+}
