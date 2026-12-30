@@ -18,8 +18,6 @@ pub enum Field { Name, Cost, Quantity, Supplier }
 @derive(Copy)
 pub enum Mode {
     Browse,
-    /// An item is selected with Enter; field shortcuts edit it until Esc.
-    ItemSelected,
     /// The modal form dialog is open (add new item or edit the target item).
     Form,
     ConfirmDelete,
@@ -81,19 +79,6 @@ pub fn move_sel(mut s: State, delta: i64) {
     s.selected = next.to_u64()
 }
 
-/// Enter in browse mode toggles the selected-item state on the cursor row.
-pub fn toggle_select(mut s: State) {
-    if s.items.len() == 0 { return }
-    if s.mode is .Browse {
-        s.mode = .ItemSelected
-        let name = s.items[s.selected].name.clone()
-        s.status = "editing '${name}' — enter or r/c/q/s edit, d deletes, esc back"
-    } else if s.mode is .ItemSelected {
-        s.mode = .Browse
-        s.status = ""
-    }
-}
-
 /// Open the modal form to add a new item (all fields empty, focus on name).
 pub fn begin_add(mut s: State) {
     let return_to = s.mode
@@ -120,7 +105,7 @@ pub fn begin_edit(mut s: State, f: Field) {
     s.status = ""
 }
 
-/// Enter in selected-item mode: open the same modal dialog, focused on name.
+/// Enter in browse: open the same modal dialog for the cursor row, focused on name.
 pub fn edit_selected(mut s: State) {
     begin_edit(mut s, .Name)
 }
@@ -144,7 +129,7 @@ pub fn ask_delete(mut s: State) {
 pub fn cancel(mut s: State) {
     match s.mode {
         .Form => { s.mode = s.form.return_to }
-        .ConfirmDelete | .ItemSelected => { s.mode = .Browse }
+        .ConfirmDelete => { s.mode = .Browse }
         _ => {}
     }
     s.status = ""

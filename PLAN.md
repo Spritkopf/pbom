@@ -50,8 +50,7 @@ pub struct Item {
 
 ```blood
 pub enum Mode {
-    Browse            // list navigation
-    ItemSelected      // Enter marks the cursor row; field shortcuts edit it
+    Browse            // list navigation; Enter opens the edit dialog
     Form              // modal dialog: add new item or edit target item
     ConfirmDelete     // y/n confirmation
 }
@@ -60,9 +59,10 @@ pub struct State { items: Vec<Item>, selected: u64, mode: Mode, form: Form, stat
 ```
 
 Pure functions on `State` (no effects): `add`, `remove_selected`, `move_sel(+1/-1)`,
-`toggle_select`, `begin_add`, `begin_edit(f)` (prefills the form, focuses field `f`),
-`focus_field(±1)` (Tab cycling with wraparound), `push_char`/`pop_char` (focused field),
-`commit` (validates all fields, applies add/update), `cancel`.
+`begin_add`, `begin_edit(f)` (prefills the form, focuses field `f`), `edit_selected`
+(Enter: full edit dialog on the cursor row), `focus_field(±1)` (Tab cycling with
+wraparound), `push_char`/`pop_char` (focused field), `commit` (validates all fields,
+applies add/update), `cancel`.
 
 Validation rules: name non-empty after trim; cost parses via `std.num.parse_f64` and >= 0;
 quantity parses via `std.num.parse_u64`. On failure the first invalid field gets focus and
@@ -75,7 +75,7 @@ the error shows inside the dialog; the form stays open.
 | `Up`/`k`, `Down`/`j` | move selection (clamped) |
 | `a` | open the modal add dialog (name, cost, quantity, supplier) |
 | `d` | confirm-delete prompt (`y` deletes, anything else cancels) |
-| `Enter` | select item; in selected-item mode, open the edit dialog; in the dialog, validate + save |
+| `Enter` | open the edit dialog for the cursor row; in the dialog, validate + save |
 | `Tab` / `Shift+Tab` | cycle the focused dialog field (wrapping) |
 | `r`/`c`/`q`/`s` | open the dialog prefilled, focused on name/cost/quantity/supplier |
 | `S` | save to TOML (`pbom.toml` in cwd) |

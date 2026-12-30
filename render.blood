@@ -158,23 +158,13 @@ priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
             ]
             tui.kit.key_hints(mut v, "hints", hints)
         }
-        .ItemSelected => {
-            let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "enter", label: "edit" },
-                tui.kit.KeyHint { key: "j/k", label: "move" },
-                tui.kit.KeyHint { key: "r/c/q/s", label: "field" },
-                tui.kit.KeyHint { key: "d", label: "delete" },
-                tui.kit.KeyHint { key: "esc", label: "back" },
-            ]
-            tui.kit.key_hints(mut v, "hints", hints)
-        }
         .Browse => {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "a", label: "add" },
                 tui.kit.KeyHint { key: "j/k", label: "move" },
-                tui.kit.KeyHint { key: "enter", label: "select" },
+                tui.kit.KeyHint { key: "enter", label: "edit" },
                 tui.kit.KeyHint { key: "d", label: "delete" },
-                tui.kit.KeyHint { key: "r/c/q/s", label: "edit" },
+                tui.kit.KeyHint { key: "r/c/q/s", label: "field" },
                 tui.kit.KeyHint { key: "S/L", label: "save/load" },
                 tui.kit.KeyHint { key: "Q", label: "quit" },
             ]

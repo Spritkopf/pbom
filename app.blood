@@ -8,13 +8,11 @@ namespace pbom
 pub enum Msg {
     MoveUp,
     MoveDown,
-    /// Enter: toggle the selected-item state on the cursor row.
-    SelectToggle,
     BeginAdd,
     AskDelete,
     /// r/c/q/s: open the modal form prefilled, focused on that field.
     EditField(Field),
-    /// Enter in selected-item mode: open the modal form for all fields.
+    /// Enter in browse: open the modal form for the cursor row.
     EditItem,
     /// Tab / Shift+Tab: cycle the focused form field.
     Tab,
@@ -49,11 +47,6 @@ pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
     match s.mode {
         .Form => form_key(code, mods),
         .ConfirmDelete => confirm_key(code),
-        .ItemSelected => {
-            if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
-            if code == terminal.KEY_ENTER { return .Some(.EditItem) }
-            browse_key(code)
-        }
         .Browse => browse_key(code),
     }
 }
@@ -79,7 +72,7 @@ priv fn confirm_key(code: u32) -> Option<Msg> {
 priv fn browse_key(code: u32) -> Option<Msg> {
     if code == terminal.KEY_UP || code == 'k' { return .Some(.MoveUp) }
     if code == terminal.KEY_DOWN || code == 'j' { return .Some(.MoveDown) }
-    if code == terminal.KEY_ENTER { return .Some(.SelectToggle) }
+    if code == terminal.KEY_ENTER { return .Some(.EditItem) }
     if code == 'a' { return .Some(.BeginAdd) }
     if code == 'd' { return .Some(.AskDelete) }
     if code == 'r' { return .Some(.EditField(.Name)) }
@@ -111,11 +104,10 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
     match msg {
         .MoveUp => move_sel(mut s, -1),
         .MoveDown => move_sel(mut s, 1),
-        .SelectToggle => toggle_select(mut s),
         .BeginAdd => begin_add(mut s),
         .AskDelete => ask_delete_with_hint(mut s),
         .EditField(f) => edit_field_with_hint(mut s, f),
-        .EditItem => edit_selected(mut s),
+        .EditItem => edit_item_with_hint(mut s),
         .Tab => focus_field(mut s, 1),
         .TabBack => focus_field(mut s, -1),
         .ConfirmYes => delete_selected(mut s),
@@ -143,6 +135,14 @@ priv fn edit_field_with_hint(mut s: State, f: Field) {
         return
     }
     begin_edit(mut s, f)
+}
+
+priv fn edit_item_with_hint(mut s: State) {
+    if s.items.len() == 0 {
+        s.status = "no items yet — press a to add one"
+        return
+    }
+    edit_selected(mut s)
 }
 
 priv fn do_save(mut s: State) needs { std.sys.Fs } {

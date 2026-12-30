@@ -27,7 +27,7 @@ test "browse keys map to messages" {
     assert key_to_msg(s, key('k')) is .Some(.MoveUp)
     assert key_to_msg(s, key(terminal.KEY_DOWN)) is .Some(.MoveDown)
     assert key_to_msg(s, key(terminal.KEY_UP)) is .Some(.MoveUp)
-    assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.SelectToggle)
+    assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.EditItem)
     assert key_to_msg(s, key('a')) is .Some(.BeginAdd)
     assert key_to_msg(s, key('d')) is .Some(.AskDelete)
     assert key_to_msg(s, key('r')) is .Some(.EditField(.Name))
@@ -165,48 +165,30 @@ test "edit with an empty name keeps the old value and warns" {
     }
 }
 
-test "enter toggles the selected-item mode" {
+test "enter in browse opens the edit dialog for the cursor row" {
     provide { std.sys.MemFs } {
         let s = typed("")
-        apply(mut s, .SelectToggle)
-        assert s.mode is .ItemSelected
-        assert s.status.contains("editing 'Bolt'")
-        // field shortcuts open the dialog focused on that field
-        apply(mut s, .EditField(.Supplier))
-        assert s.mode is .Form
-        assert s.form.focus == 3
-        // cancel returns to the selected-item mode...
-        apply(mut s, .Cancel)
-        assert s.mode is .ItemSelected
-        // ...and esc leaves it again
-        apply(mut s, .Cancel)
-        assert s.mode is .Browse
-        // and enter toggles on from browse
-        apply(mut s, .SelectToggle)
-        assert s.mode is .ItemSelected
-    }
-}
-
-test "enter in selected-item mode opens the edit dialog" {
-    provide { std.sys.MemFs } {
-        let s = typed("")
-        apply(mut s, .SelectToggle)
-        // Enter now opens the dialog instead of toggling selection off.
-        assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.EditItem)
+        apply(mut s, .MoveDown)
         apply(mut s, .EditItem)
         assert s.mode is .Form
         assert s.form.focus == 0 // starts on name, like the add dialog
-        assert s.form.target is .Some(0)
-        assert s.form.name == "Bolt"
-        assert s.form.cost == "1.50"
-        assert s.form.quantity == "10"
+        assert s.form.target is .Some(1)
+        assert s.form.name == "Nut"
+        assert s.form.cost == "0.25"
+        assert s.form.quantity == "40"
         assert s.form.supplier == "Acme"
         apply(mut s, .Commit) // unchanged values still validate and save
-        assert s.mode is .ItemSelected
-        assert s.status.contains("updated 'Bolt'")
-        // esc leaves the selected-item mode
-        apply(mut s, .Cancel)
         assert s.mode is .Browse
+        assert s.status.contains("updated 'Nut'")
+    }
+}
+
+test "enter on an empty list hints instead of opening the dialog" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        apply(mut s, .EditItem)
+        assert s.mode is .Browse
+        assert s.status == "no items yet — press a to add one"
     }
 }
 

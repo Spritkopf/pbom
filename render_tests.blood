@@ -85,14 +85,14 @@ test "delete confirmation shows the danger prompt" {
     }
 }
 
-test "selected-item status renders on the prompt line" {
+test "status message renders on the prompt line" {
     provide { std.sys.MemFs } {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = sample()
-        apply(mut s, .MoveDown)
-        apply(mut s, .SelectToggle)
+        apply(mut s, .EditItem)
+        apply(mut s, .Commit) // "updated 'Bolt'"
         app.draw { mut v => draw(s, mut v) }
-        assert app.contains("editing 'Nut'")
+        assert app.contains("updated 'Bolt'")
     }
 }
 

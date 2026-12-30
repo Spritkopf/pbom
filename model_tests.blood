@@ -147,21 +147,9 @@ test "edit form rejects an empty name" {
     assert s.items[0].name == "a"
 }
 
-test "edit form cancels back to the selected mode" {
+test "edit_selected opens the dialog on the name field and cancels to browse" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
     let s = state_with(items.to_vec())
-    toggle_select(mut s)
-    assert (s.mode is .ItemSelected)
-    begin_edit(mut s, .Name)
-    assert (s.mode is .Form)
-    cancel(mut s)
-    assert (s.mode is .ItemSelected)
-}
-
-test "edit_selected opens the dialog on the name field" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
-    let s = state_with(items.to_vec())
-    toggle_select(mut s)
     edit_selected(mut s)
     assert (s.mode is .Form)
     assert s.form.focus == 0
@@ -169,7 +157,8 @@ test "edit_selected opens the dialog on the name field" {
     assert s.form.name == "a"
     assert s.form.cost == "1.00"
     cancel(mut s)
-    assert (s.mode is .ItemSelected)
+    assert (s.mode is .Browse)
+    assert s.items[0].name == "a"
 }
 
 test "delete removes the selected item and clamps" {
