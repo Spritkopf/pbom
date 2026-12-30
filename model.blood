@@ -1,0 +1,269 @@
+/// Core data model for pbom: items, app state, and pure state transitions.
+/// No effects here — everything is unit-testable without a terminal or filesystem.
+namespace pbom
+
+/// One bill-of-materials line.
+pub struct Item {
+    pub name: str,
+    pub cost: f64,
+    pub quantity: u64,
+    pub supplier: str,
+}
+
+/// Which field of an item is being edited.
+@derive(Copy)
+pub enum Field { Name, Cost, Quantity, Supplier }
+
+/// What the app is currently doing.
+@derive(Copy)
+pub enum Mode {
+    Browse,
+    Add,
+    EditField(Field),
+    ConfirmDelete,
+}
+
+/// Raw text collected so far by the add form (one string per stage).
+pub struct Draft {
+    pub name: str,
+    pub cost: str,
+    pub quantity: str,
+    pub supplier: str,
+}
+
+pub struct State {
+    pub items: Vec<Item>,
+    pub selected: u64,
+    pub mode: Mode,
+    /// Text buffer for the current input stage.
+    pub input: str,
+    /// Completed stages of the add form.
+    pub draft: Draft,
+    /// Stage of the add form: 0 name, 1 cost, 2 quantity, 3 supplier.
+    pub add_stage: u64,
+    /// One-line message for the status bar ("" when idle).
+    pub status: str,
+}
+
+pub fn new_state() -> State {
+    State { items: [], selected: 0, mode: .Browse, input: "", draft: Draft { name: "", cost: "", quantity: "", supplier: "" }, add_stage: 0, status: "" }
+}
+
+/// Build a state from loaded items, clamping the selection.
+pub fn state_with(move items: Vec<Item>) -> State {
+    let s = new_state()
+    s.items = items
+    clamp_sel(mut s)
+    s
+}
+
+priv fn clamp_sel(mut s: State) {
+    if s.selected >= s.items.len() {
+        s.selected = if s.items.len() == 0 { 0 } else { s.items.len() - 1 }
+    }
+}
+
+pub fn move_sel(mut s: State, delta: i64) {
+    if s.items.len() == 0 { return }
+    let n = s.items.len().to_i64()
+    let next = s.selected.to_i64() + delta
+    if next < 0 { next = 0 }
+    if next >= n { next = n - 1 }
+    s.selected = next.to_u64()
+}
+
+pub fn begin_add(mut s: State) {
+    s.mode = .Add
+    s.add_stage = 0
+    s.draft = Draft { name: "", cost: "", quantity: "", supplier: "" }
+    s.input = ""
+    s.status = "add item — enter next field, esc cancels"
+}
+
+pub fn begin_edit(mut s: State, move f: Field) {
+    if s.items.len() == 0 { return }
+    let cur = field_value(s.items[s.selected], f)
+    let hint = field_label(f)
+    s.input = cur
+    s.status = "edit ${hint} — enter commits, esc cancels"
+    s.mode = .EditField(f)
+}
+
+pub fn ask_delete(mut s: State) {
+    if s.items.len() == 0 { return }
+    s.mode = .ConfirmDelete
+    s.status = "delete '${s.items[s.selected].name}'? y confirms, anything else cancels"
+}
+
+/// Back to browse mode, dropping any pending input.
+pub fn cancel(mut s: State) {
+    s.mode = .Browse
+    s.input = ""
+    s.status = ""
+}
+
+/// Append one Unicode scalar to the input buffer.
+pub fn push_char(mut s: State, c: u32) {
+    std.text.push_scalar(mut s.input, c)
+}
+
+/// Remove the last character of the input buffer (UTF-8 aware).
+pub fn pop_char(mut s: State) {
+    if s.input.len() == 0 { return }
+    let cut = s.input.floor_char_boundary(s.input.len() - 1u64)
+    let next = s.input[0..cut].clone()
+    s.input = next
+}
+
+/// Validate and apply the current input stage. Returns true when it made progress.
+pub fn commit(mut s: State) -> bool {
+    match s.mode {
+        .Add => commit_add_stage(mut s),
+        .EditField(f) => {
+            let ok = commit_field_edit(mut s, f, s.input.clone()) catch { std.NotFound { .. } => false }
+            if ok { cancel(mut s) }
+            ok
+        }
+        _ => false,
+    }
+}
+
+priv fn commit_add_stage(mut s: State) -> bool {
+    match s.add_stage {
+        0 => {
+            if !valid_name(s.input) { s.status = "name must not be empty"; return false }
+            s.draft.name = s.input.clone()
+        }
+        1 => {
+            let .Some(_) = parse_cost(s.input) else { s.status = "cost must be a number >= 0"; return false }
+            s.draft.cost = s.input.clone()
+        }
+        2 => {
+            let .Some(_) = parse_qty(s.input) else { s.status = "quantity must be a whole number >= 0"; return false }
+            s.draft.quantity = s.input.clone()
+        }
+        3 => {
+            if !valid_name(s.input) { s.status = "supplier must not be empty"; return false }
+            s.draft.supplier = s.input.clone()
+            let item = Item {
+                name: s.draft.name.clone(),
+                cost: parse_cost(s.draft.cost) ?? 0.0,
+                quantity: parse_qty(s.draft.quantity) ?? 0,
+                supplier: s.draft.supplier.clone(),
+            }
+            let added_name = item.name.clone()
+            s.items.push(item)
+            s.selected = s.items.len() - 1u64
+            cancel(mut s)
+            s.status = "added '${added_name}'"
+            return true
+        }
+        _ => return false,
+    }
+    s.add_stage += 1
+    s.input = ""
+    true
+}
+
+priv fn commit_field_edit(mut s: State, f: Field, move value: str) -> bool fails { std.NotFound } {
+    if s.selected >= s.items.len() { return false }
+    let idx = s.selected
+    let old_name = s.items[idx].name.clone()
+    let old_cost = s.items[idx].cost
+    let old_qty = s.items[idx].quantity
+    let old_supplier = s.items[idx].supplier.clone()
+    let next = Item { name: old_name, cost: old_cost, quantity: old_qty, supplier: old_supplier }
+    match f {
+        .Name => {
+            if !valid_name(value) { s.status = "name must not be empty"; return false }
+            next.name = value
+        }
+        .Cost => {
+            let .Some(c) = parse_cost(value) else { s.status = "cost must be a number >= 0"; return false }
+            next.cost = c
+        }
+        .Quantity => {
+            let .Some(q) = parse_qty(value) else { s.status = "quantity must be a whole number >= 0"; return false }
+            next.quantity = q
+        }
+        .Supplier => {
+            if !valid_name(value) { s.status = "supplier must not be empty"; return false }
+            next.supplier = value
+        }
+    }
+    s.items.set(idx, move next)?
+    true
+}
+
+/// Remove the selected item and clamp the selection.
+pub fn delete_selected(mut s: State) {
+    if s.selected >= s.items.len() { return }
+    let name = s.items[s.selected].name.clone()
+    s.items.try_remove(s.selected)
+    clamp_sel(mut s)
+    cancel(mut s)
+    s.status = "deleted '${name}'"
+}
+
+pub fn field_label(f: Field) -> str {
+    match f {
+        .Name => "name",
+        .Cost => "cost",
+        .Quantity => "quantity",
+        .Supplier => "supplier",
+    }
+}
+
+priv fn field_value(it: Item, f: Field) -> str {
+    match f {
+        .Name => it.name.clone(),
+        .Cost => fmt_money(it.cost),
+        .Quantity => std.text.show(it.quantity),
+        .Supplier => it.supplier.clone(),
+    }
+}
+
+/// Parse a non-negative float; None when malformed or negative.
+pub fn parse_cost(s: str) -> Option<f64> {
+    let t = s.trim()
+    if t.len() == 0 { return .None }
+    let x = std.num.parse_f64(t) catch { std.Malformed { .. } => return .None }
+    if x < 0.0 { return .None }
+    .Some(x)
+}
+
+/// Parse a non-negative whole number; None when malformed.
+pub fn parse_qty(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.len() == 0 { return .None }
+    let x = std.num.parse_u64(t) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(x)
+}
+
+pub fn valid_name(s: str) -> bool {
+    s.trim().len() > 0
+}
+
+/// Format money with exactly two decimals ("12.50"). Assumes x >= 0 and finite.
+pub fn fmt_money(x: f64) -> str {
+    let cents = std.f64.round(x * 100.0).to_i64()
+    if cents <= 0 { return "0.00" }
+    let whole = cents / 100
+    let frac = cents % 100
+    let out = ""
+    std.text.push_u64(mut out, whole.to_u64())
+    out.push(".")
+    if frac < 10 { out.push("0") }
+    std.text.push_u64(mut out, frac.to_u64())
+    out
+}
+
+/// Sum of cost * quantity over all items.
+pub fn total_cost(items: Vec<Item>) -> f64 {
+    let sum = 0.0
+    for i in 0..items.len() {
+        let it = items[i]
+        sum += it.cost * (it.quantity.to_f64())
+    }
+    sum
+}
