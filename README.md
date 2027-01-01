@@ -8,6 +8,10 @@ a table with a highlighted cursor row and can be saved to / loaded from a TOML f
 (`pbom.toml`). If no `pbom.toml` exists in the current directory, pbom starts empty
 and asks for a project name.
 
+## Screenshots
+
+![pbom screenshot1](./screenshot1.png)
+![pbom screenshot2](./screenshot2.png)
 ## Features
 
 - Table view of all materials (name, cost, quantity, supplier, comments) with a
@@ -45,3 +49,4 @@ Run `blood check` and `blood test` after changes to validate and test the packag
 ## AI disclaimer
 
 This project was purely written by an LLM. I am using this project to explore the capabilities of local LLMs for software development. More specifically I exclusively used a self hosted Qwen4 35B A3B in a 'spec driven vibe codnig' approach: I wrote the AGENTS.md myself let the AI derive a plan.
+Further features I draft as Github issues and let the AI implement them and publish PR's.
