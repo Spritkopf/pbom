@@ -183,6 +183,14 @@ pub fn project_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
     s.project_input.handle_key(key)
 }
 
+/// Insert bracketed-paste text into the project-name input. Like typed text it
+/// stays one logical line: `TextInputState.paste` sanitizes terminal hazards
+/// and turns line breaks into spaces.
+pub fn project_paste(mut s: State, text: str) {
+    if !(s.mode is .AskProject) { return }
+    let _ = s.project_input.paste(text)
+}
+
 /// Whether a key event may reach a numeric form field (cost or quantity).
 /// Modifier chords (Ctrl/Alt/…) and functional keys (arrows, Home/End, Backspace,
 /// Delete, …) are editing keys and always pass; plain scalars only pass when they
@@ -211,6 +219,49 @@ pub fn form_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
     if f == 2 { return s.form.quantity.handle_key(key) }
     if f == 3 { return s.form.supplier.handle_key(key) }
     s.form.comments.handle_key(key)
+}
+
+/// Insert pasted clipboard text at the focused form field's caret, following the
+/// same routing as `form_edit_key`. The numeric fields keep only the characters
+/// typing would allow (see `filter_numeric`); text fields go through
+/// `TextInputState.paste`, which sanitizes terminal hazards and keeps the value
+/// one line.
+pub fn form_paste(mut s: State, text: str) {
+    if !(s.mode is .Form) { return }
+    let f = s.form.focus
+    if f == 1 {
+        let _ = s.form.cost.paste(filter_numeric(text, true))
+        return
+    }
+    if f == 2 {
+        let _ = s.form.quantity.paste(filter_numeric(text, false))
+        return
+    }
+    if f == 0 {
+        let _ = s.form.name.paste(text)
+        return
+    }
+    if f == 3 {
+        let _ = s.form.supplier.paste(text)
+        return
+    }
+    let _ = s.form.comments.paste(text)
+}
+
+/// Keep only what a numeric field accepts when typed: ASCII digits, plus '.'
+/// when `dot`. Every other byte goes — letters, punctuation, controls, and the
+/// bytes of multi-byte UTF-8 sequences — so a paste can never smuggle anything
+/// into cost or quantity that typing could not produce.
+priv fn filter_numeric(text: str, dot: bool) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        let c = b[i]
+        if (c >= '0' && c <= '9') || (dot && c == '.') {
+            out.push_byte(c)
+        }
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
 }
 
 /// Commit the project name. Rejects empty input; on success closes the dialog.

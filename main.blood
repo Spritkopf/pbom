@@ -19,7 +19,7 @@ pub fn main() -> u8 {
             mut rt, mut s, config, wake, inbox,
             { mut st, mut v => draw(mut st, mut v) },
             { mut st, move msg => dispatch(mut st, msg) },
-            { mut st, ev, _ => handle_event(mut st, ev) },
+            { mut st, ev, rx => handle_event(mut st, ev, rx) },
         )
         reset_cursor_color()
         if status == 0 { 0 } else { 1 }
