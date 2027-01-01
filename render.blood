@@ -129,6 +129,11 @@ priv fn draw_project_dialog(mut s: State, mut v: tui.View<Msg>) {
             s.project_input.sync_scroll_with(project_input_width(v), 1u16, v.width_method)
             tui.text_input_themed(mut v, "project-input", mut s.project_input, "", tui.TextInputOptions { foreground: th.accent.foreground })
         }
+        // Accented bottom border under the input area ("project name" label + gap).
+        v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+            v.text("              ")
+            v.box(tui.Box { width: .Fill, height: .fixed(1), border: tui.Border.TopThin, border_color: th.accent.foreground }) { _ => () }
+        }
         if s.status.len() > 0 {
             v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
                 v.text(s.status.clone(), foreground: th.danger.foreground, attributes: th.danger.attributes)
@@ -197,27 +202,42 @@ priv fn draw_form_field(mut s: State, mut v: tui.View<Msg>, f: Field, input_w: u
     let lab_fg = if active { th.accent.foreground } else { th.quiet.foreground }
     let lab_attrs = if active { th.accent.attributes } else { th.quiet.attributes }
     let val_fg = if active { th.accent.foreground } else { th.text.foreground }
+    // Transparent field surface: the dialog panel shows through the input.
     let opts = tui.TextInputOptions { foreground: val_fg }
     let key = form_input_key(f)
-    v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
-        v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
-        // Keep the caret visible when a long value overflows the box.
-        if f is .Name {
-            s.form.name.sync_scroll_with(input_w, 1u16, v.width_method)
-            tui.text_input_themed(mut v, key, mut s.form.name, "", opts)
-        } else if f is .Cost {
-            s.form.cost.sync_scroll_with(input_w, 1u16, v.width_method)
-            tui.text_input_themed(mut v, key, mut s.form.cost, "", opts)
-        } else if f is .Quantity {
-            s.form.quantity.sync_scroll_with(input_w, 1u16, v.width_method)
-            tui.text_input_themed(mut v, key, mut s.form.quantity, "", opts)
-        } else if f is .Supplier {
-            s.form.supplier.sync_scroll_with(input_w, 1u16, v.width_method)
-            tui.text_input_themed(mut v, key, mut s.form.supplier, "", opts)
-        } else {
-            s.form.comments.sync_scroll_with(input_w, 1u16, v.width_method)
-            tui.text_input_themed(mut v, key, mut s.form.comments, "", opts)
+    v.col(tui.Box { width: .Fill, height: .Hug }) { mut v =>
+        v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+            v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
+            // Keep the caret visible when a long value overflows the box.
+            if f is .Name {
+                s.form.name.sync_scroll_with(input_w, 1u16, v.width_method)
+                tui.text_input_themed(mut v, key, mut s.form.name, "", opts)
+            } else if f is .Cost {
+                s.form.cost.sync_scroll_with(input_w, 1u16, v.width_method)
+                tui.text_input_themed(mut v, key, mut s.form.cost, "", opts)
+            } else if f is .Quantity {
+                s.form.quantity.sync_scroll_with(input_w, 1u16, v.width_method)
+                tui.text_input_themed(mut v, key, mut s.form.quantity, "", opts)
+            } else if f is .Supplier {
+                s.form.supplier.sync_scroll_with(input_w, 1u16, v.width_method)
+                tui.text_input_themed(mut v, key, mut s.form.supplier, "", opts)
+            } else {
+                s.form.comments.sync_scroll_with(input_w, 1u16, v.width_method)
+                tui.text_input_themed(mut v, key, mut s.form.comments, "", opts)
+            }
         }
+        // Accented bottom border under the input area (label width + gap offset).
+        draw_field_rule(mut v, th.accent.foreground)
+    }
+}
+
+/// One-line accent rule aligned under a form field's input box: the label column
+/// (padded label + row gap) is skipped with spaces; a thin top border on the
+/// remaining span reads as the field's bottom edge, over a transparent fill.
+priv fn draw_field_rule(mut v: tui.View<Msg>, accent: ui.tokens.PackedColor) {
+    v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+        v.text("          ")
+        v.box(tui.Box { width: .Fill, height: .fixed(1), border: tui.Border.TopThin, border_color: accent }) { _ => () }
     }
 }
 
