@@ -224,7 +224,7 @@ test "add form rejects bad cost, focuses it, and stays open" {
         tap_text(mut s, "Bolt")
         apply(mut s, .Tab)
         s.form.cost.set_text("") // clear the "0.00" prefill
-        tap_text(mut s, "-3")
+        tap_text(mut s, "1.2.3") // letters are blocked at typing; a malformed number still must fail validation
         apply(mut s, .Commit)
         assert s.mode is .Form
         assert s.form.focus == 1

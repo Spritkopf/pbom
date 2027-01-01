@@ -342,6 +342,55 @@ test "typing lands in the focused field only" {
     assert s.form.cost.text() == "0.00" // untouched prefill
 }
 
+test "letters are rejected in the cost and quantity fields" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 1) // cost
+    s.form.cost.set_text("") // clear the prefilled "0.00"
+    type_form(mut s, "12ab34")
+    assert s.form.cost.text() == "1234"
+    focus_field(mut s, 1) // -> quantity
+    s.form.quantity.set_text("") // clear the prefilled "1"
+    type_form(mut s, "5x6y")
+    assert s.form.quantity.text() == "56"
+}
+
+test "cost accepts a decimal point but quantity does not" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 1) // cost
+    s.form.cost.set_text("") // clear the prefilled "0.00"
+    type_form(mut s, "1.50")
+    assert s.form.cost.text() == "1.50"
+    focus_field(mut s, 1) // -> quantity
+    press_form(mut s, terminal.KEY_BACKSPACE) // clear the prefilled "1"
+    type_form(mut s, "1.5")
+    assert s.form.quantity.text() == "15"
+}
+
+test "editing keys still work in numeric fields" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 1) // cost, prefilled "0.00" with the caret at the end
+    press_form(mut s, terminal.KEY_BACKSPACE)
+    assert s.form.cost.text() == "0.0"
+    press_form(mut s, terminal.KEY_LEFT)
+    type_form(mut s, "9")
+    assert s.form.cost.text() == "0.90"
+}
+
+test "ctrl chords still edit numeric fields" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 1) // cost, prefilled "0.00"
+    type_form(mut s, "5")
+    assert s.form.cost.text() == "0.005"
+    // Ctrl+A is an editing chord (jump to start), not text: it passes the filter.
+    let _ = form_edit_key(mut s, tui.KeyEvent { code: 'a', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS })
+    type_form(mut s, "1")
+    assert s.form.cost.text() == "10.005"
+}
+
 test "fmt_money formats two decimals" {
     assert fmt_money(0.0) == "0.00"
     assert fmt_money(12.5) == "12.50"
