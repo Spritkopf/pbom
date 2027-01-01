@@ -10,8 +10,10 @@ pub enum Msg {
     MoveDown,
     BeginAdd,
     AskDelete,
-    /// r/c/q/s: open the modal form prefilled, focused on that field.
+    /// r/c/s: open the modal form prefilled, focused on that field.
     EditField(Field),
+    /// +/-: increase/decrease the quantity of the item on the cursor row.
+    BumpQty(i64),
     /// Enter in browse: open the modal form for the cursor row.
     EditItem,
     /// Tab / Shift+Tab / ↓ / ↑: cycle the focused form field.
@@ -76,15 +78,16 @@ priv fn browse_key(code: u32) -> Option<Msg> {
     if code == terminal.KEY_UP || code == 'k' { return .Some(.MoveUp) }
     if code == terminal.KEY_DOWN || code == 'j' { return .Some(.MoveDown) }
     if code == terminal.KEY_ENTER { return .Some(.EditItem) }
-    if code == 'a' { return .Some(.BeginAdd) }
+    if code == 'n' { return .Some(.BeginAdd) }
     if code == 'd' { return .Some(.AskDelete) }
+    if code == '+' { return .Some(.BumpQty(1)) }
+    if code == '-' { return .Some(.BumpQty(-1)) }
     if code == 'r' { return .Some(.EditField(.Name)) }
     if code == 'c' { return .Some(.EditField(.Cost)) }
-    if code == 'q' { return .Some(.EditField(.Quantity)) }
     if code == 's' { return .Some(.EditField(.Supplier)) }
     if code == 'S' { return .Some(.Save) }
     if code == 'L' { return .Some(.Load) }
-    if code == 'Q' { return .Some(.Quit) }
+    if code == 'q' { return .Some(.Quit) }
     .None
 }
 
@@ -111,6 +114,7 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .AskDelete => ask_delete_with_hint(mut s),
         .EditField(f) => edit_field_with_hint(mut s, f),
         .EditItem => edit_item_with_hint(mut s),
+        .BumpQty(d) => bump_qty(mut s, d),
         .Tab => focus_field(mut s, 1),
         .TabBack => focus_field(mut s, -1),
         .ConfirmYes => delete_selected(mut s),
@@ -134,7 +138,7 @@ priv fn ask_delete_with_hint(mut s: State) {
 
 priv fn edit_field_with_hint(mut s: State, f: Field) {
     if s.items.len() == 0 {
-        s.status = "no items yet — press a to add one"
+        s.status = "no items yet — press n to add one"
         return
     }
     begin_edit(mut s, f)
@@ -142,7 +146,7 @@ priv fn edit_field_with_hint(mut s: State, f: Field) {
 
 priv fn edit_item_with_hint(mut s: State) {
     if s.items.len() == 0 {
-        s.status = "no items yet — press a to add one"
+        s.status = "no items yet — press n to add one"
         return
     }
     edit_selected(mut s)

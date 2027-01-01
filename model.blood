@@ -79,6 +79,15 @@ pub fn move_sel(mut s: State, delta: i64) {
     s.selected = next.to_u64()
 }
 
+/// Increase/decrease the quantity of the cursor row's item (`+`/`-`).
+/// Clamped at 0; removing items entirely stays a separate action (`d`).
+pub fn bump_qty(mut s: State, delta: i64) {
+    if s.items.len() == 0 { return }
+    let q = s.items[s.selected].quantity.to_i64() + delta
+    if q < 0 { q = 0 }
+    s.items[s.selected].quantity = q.to_u64()
+}
+
 /// Open the modal form to add a new item (all fields empty, focus on name).
 pub fn begin_add(mut s: State) {
     let return_to = s.mode

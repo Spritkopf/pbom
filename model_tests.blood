@@ -37,6 +37,28 @@ test "move_sel on empty list is a no-op" {
     assert s.selected == 0
 }
 
+test "bump_qty adjusts the selected item and clamps at zero" {
+    let items = [
+        Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" },
+        Item { name: "b", cost: 2.0, quantity: 5, supplier: "s" },
+    ]
+    let s = state_with(items.to_vec())
+    bump_qty(mut s, 3)
+    assert s.items[0].quantity == 5
+    move_sel(mut s, 1)
+    bump_qty(mut s, -2)
+    assert s.items[1].quantity == 3
+    bump_qty(mut s, -10) // clamps at 0; the item itself is never removed here
+    assert s.items[1].quantity == 0
+    assert s.items.len() == 2
+}
+
+test "bump_qty on empty list is a no-op" {
+    let s = new_state()
+    bump_qty(mut s, 3)
+    assert s.items.len() == 0
+}
+
 test "add form fills every field and appends the item" {
     let s = new_state()
     begin_add(mut s)

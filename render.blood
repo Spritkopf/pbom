@@ -52,7 +52,7 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     tui.kit.table_header(mut v, "th", cols, ts, 2)
     if s.items.len() == 0 {
         v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
-            v.text("no items yet — press a to add one", foreground: th.faint.foreground, attributes: th.faint.attributes)
+            v.text("no items yet — press n to add one", foreground: th.faint.foreground, attributes: th.faint.attributes)
         }
         return
     }
@@ -160,13 +160,14 @@ priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
         }
         .Browse => {
             let hints: Vec<tui.kit.KeyHint> = [
-                tui.kit.KeyHint { key: "a", label: "add" },
+                tui.kit.KeyHint { key: "n", label: "add" },
                 tui.kit.KeyHint { key: "j/k", label: "move" },
                 tui.kit.KeyHint { key: "enter", label: "edit" },
                 tui.kit.KeyHint { key: "d", label: "delete" },
-                tui.kit.KeyHint { key: "r/c/q/s", label: "field" },
+                tui.kit.KeyHint { key: "+/-", label: "qty" },
+                tui.kit.KeyHint { key: "r/c/s", label: "field" },
                 tui.kit.KeyHint { key: "S/L", label: "save/load" },
-                tui.kit.KeyHint { key: "Q", label: "quit" },
+                tui.kit.KeyHint { key: "q", label: "quit" },
             ]
             tui.kit.key_hints(mut v, "hints", hints)
         }

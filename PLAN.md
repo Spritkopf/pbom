@@ -73,15 +73,16 @@ the error shows inside the dialog; the form stays open.
 | Key | Action |
 |---|---|
 | `Up`/`k`, `Down`/`j` | move selection (clamped) |
-| `a` | open the modal add dialog (name, cost, quantity, supplier) |
+| `n` | new item. open the modal add dialog (name, cost, quantity, supplier) |
 | `d` | confirm-delete prompt (`y` deletes, anything else cancels) |
 | `Enter` | open the edit dialog for the cursor row; in the dialog, validate + save |
 | `Tab` / `Shift+Tab` / `↓` / `↑` | cycle the focused dialog field (wrapping) |
-| `r`/`c`/`q`/`s` | open the dialog prefilled, focused on name/cost/quantity/supplier |
+| `r`/`c`/`s` | open the dialog prefilled, focused on name/cost/supplier |
+| `+/-` | increase / decrease quantity of the item on the cursor row |
 | `S` | save to TOML (`pbom.toml` in cwd) |
 | `L` | load TOML (`pbom.toml` in cwd) |
 | `Esc` | cancel current mode / close the dialog |
-| `Q` | quit |
+| `q` | quit |
 
 All actions routed through a single `Msg` enum fed to `tui.run`'s `on` handler.
 

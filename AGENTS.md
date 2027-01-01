@@ -15,12 +15,13 @@ The  goal of this package is to create a TUI application that manages the materi
 - The list of materials is displayed in a table with columns for name, cost, quantity, and supplier; the cursor row is always highlighted
 - The user can navigate the list with arrow keys (`j`/`k` also possible)
 - `Enter` opens the edit dialog for the item under the cursor
-- Adding and editing share one centered modal dialog that shows all fields (name, cost, quantity, supplier) at once: `a` adds a new material, `Enter` edits the cursor row
+- Adding and editing share one centered modal dialog that shows all fields (name, cost, quantity, supplier) at once: `n` adds a new material, `Enter` edits the cursor row
 - In the dialog: `Tab`/`Shift+Tab` and `↓`/`↑` cycle the focused field (wrapping), `Enter` validates all fields and saves, `Esc` cancels; a validation error focuses the first invalid field and is shown inside the dialog
-- Edit a specific field directly by opening the dialog focused on it (Rename: `r`, Cost: `c`, Quantity: `q`, Supplier: `s`)
+- Edit a specific field directly by opening the dialog focused on it (Rename: `r`, Cost: `c`, Supplier: `s`)
+- Increase/decrease the quantity of the item on the cursor row with `+`/`-`
 - Delete materials from the list (shortcut: `d`), confirmation needed (`y` confirms, anything else cancels)
 - The pbom can be saved as a toml file (shortcut: `S`) and loaded from a toml file (shortcut: `L`)
-- Quit with `Q` or Ctrl-C
+- Quit with `q` or Ctrl-C
 - When opening the tool, it automatically loads the pbom.toml file in the current working directory if it exists
 
 

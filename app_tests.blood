@@ -28,15 +28,18 @@ test "browse keys map to messages" {
     assert key_to_msg(s, key(terminal.KEY_DOWN)) is .Some(.MoveDown)
     assert key_to_msg(s, key(terminal.KEY_UP)) is .Some(.MoveUp)
     assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.EditItem)
-    assert key_to_msg(s, key('a')) is .Some(.BeginAdd)
+    assert key_to_msg(s, key('n')) is .Some(.BeginAdd)
     assert key_to_msg(s, key('d')) is .Some(.AskDelete)
+    assert key_to_msg(s, key('+')) is .Some(.BumpQty(1))
+    assert key_to_msg(s, key('-')) is .Some(.BumpQty(-1))
     assert key_to_msg(s, key('r')) is .Some(.EditField(.Name))
     assert key_to_msg(s, key('c')) is .Some(.EditField(.Cost))
-    assert key_to_msg(s, key('q')) is .Some(.EditField(.Quantity))
     assert key_to_msg(s, key('s')) is .Some(.EditField(.Supplier))
     assert key_to_msg(s, key('S')) is .Some(.Save)
     assert key_to_msg(s, key('L')) is .Some(.Load)
-    assert key_to_msg(s, key('Q')) is .Some(.Quit)
+    assert key_to_msg(s, key('q')) is .Some(.Quit)
+    // Uppercase Q no longer quits (q does); 'a' and 'q' are free again.
+    assert key_to_msg(s, key('Q')) is .None
     assert key_to_msg(s, key('z')) is .None
 }
 
@@ -44,8 +47,8 @@ test "ctrl-c quits and other ctrl chords are ignored" {
     let s = typed("")
     assert key_to_msg(s, key_mods('c', terminal.MOD_CTRL)) is .Some(.Quit)
     assert key_to_msg(s, key_mods('C', terminal.MOD_CTRL)) is .Some(.Quit)
-    // Ctrl-A must not trigger the add shortcut.
-    assert key_to_msg(s, key_mods('a', terminal.MOD_CTRL)) is .None
+    // Ctrl-N must not trigger the add shortcut.
+    assert key_to_msg(s, key_mods('n', terminal.MOD_CTRL)) is .None
     assert key_to_msg(s, key_mods('j', terminal.MOD_ALT)) is .None
 }
 
@@ -191,7 +194,7 @@ test "enter on an empty list hints instead of opening the dialog" {
         let s = new_state()
         apply(mut s, .EditItem)
         assert s.mode is .Browse
-        assert s.status == "no items yet — press a to add one"
+        assert s.status == "no items yet — press n to add one"
     }
 }
 
@@ -221,6 +224,23 @@ test "load of a missing file reports on the status line" {
     }
 }
 
+test "+/- bumps the quantity of the cursor row, clamped at zero" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .MoveDown) // Nut, qty 40
+        apply(mut s, .BumpQty(1))
+        assert s.items[1].quantity == 41
+        apply(mut s, .BumpQty(-100))
+        assert s.items[1].quantity == 0 // clamped; removal stays a separate action
+        assert s.items.len() == 2
+        // The cursor row, not the whole list: move up, bump, other row untouched.
+        apply(mut s, .MoveUp)
+        apply(mut s, .BumpQty(1))
+        assert s.items[0].quantity == 11
+        assert s.items[1].quantity == 0
+    }
+}
+
 test "dispatch maps quit and redraw" {
     provide { std.sys.MemFs } {
         let s = typed("")
@@ -228,7 +248,7 @@ test "dispatch maps quit and redraw" {
         assert dispatch(mut s, .Quit) is tui.Action.Quit
         // handle_event ignores unknown keys
         assert handle_event(mut s, key('z')) is tui.Action.None
-        assert handle_event(mut s, key('Q')) is tui.Action.Quit
+        assert handle_event(mut s, key('q')) is tui.Action.Quit
     }
 }
 
@@ -237,7 +257,7 @@ test "empty list hints instead of opening editors" {
         let s = new_state()
         apply(mut s, .EditField(.Name))
         assert s.mode is .Browse
-        assert s.status == "no items yet — press a to add one"
+        assert s.status == "no items yet — press n to add one"
         apply(mut s, .AskDelete)
         assert s.mode is .Browse
         assert s.status == "no items to delete"
