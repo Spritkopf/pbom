@@ -14,8 +14,20 @@ priv fn release(code: u32) -> terminal.Event {
 }
 
 /// Feed one key event through the full handle_event path (discarding the action).
+/// Keys never read the input buffer, so an empty one is fine here.
 priv fn tap(mut s: State, ev: terminal.Event) needs { std.sys.Fs } {
-    let _ = handle_event(mut s, ev)
+    let _ = handle_event(mut s, ev, [])
+}
+
+/// Feed one bracketed-paste event through handle_event and return its action.
+/// The payload sits behind an undecoded prefix in the buffer, mirroring how the
+/// runtime keeps paste spans valid against its uncompacted input buffer.
+priv fn tap_paste(mut s: State, text: str) -> tui.Action needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(text.len() + 4)
+    buf.push_str("pre")
+    let span = std.bytes.Span { off: 3u32, len: text.len().to_u32() }
+    buf.push_str(text)
+    handle_event(mut s, terminal.Event.Paste { span }, buf.view_of())
 }
 
 /// Type `text` through handle_event, like a user would.
@@ -117,7 +129,7 @@ test "handle_event types text, moves the caret, and backspaces in the form" {
         tap(mut s, key(terminal.KEY_RIGHT))
         assert s.form.name.caret() == 2
         // Ctrl+C still quits from inside the dialog.
-        assert handle_event(mut s, key_mods('c', terminal.MOD_CTRL)) is tui.Action.Quit
+        assert handle_event(mut s, key_mods('c', terminal.MOD_CTRL), []) is tui.Action.Quit
     }
 }
 
@@ -423,8 +435,8 @@ test "dispatch maps quit and redraw" {
         assert dispatch(mut s, .MoveDown) is tui.Action.Redraw
         assert dispatch(mut s, .Quit) is tui.Action.Quit
         // handle_event ignores unknown keys
-        assert handle_event(mut s, key('z')) is tui.Action.None
-        assert handle_event(mut s, key('q')) is tui.Action.Quit
+        assert handle_event(mut s, key('z'), []) is tui.Action.None
+        assert handle_event(mut s, key('q'), []) is tui.Action.Quit
     }
 }
 
@@ -436,18 +448,18 @@ test "caret-only keys request a redraw so the cursor frame flushes" {
         // Home/End/arrows move the caret without changing the text; the native
         // input reports `.None` for those, but the frame must still redraw or
         // the terminal keeps showing the cursor at the old position.
-        assert handle_event(mut s, key(terminal.KEY_HOME)) is tui.Action.Redraw
+        assert handle_event(mut s, key(terminal.KEY_HOME), []) is tui.Action.Redraw
         assert s.form.name.caret() == 0
-        assert handle_event(mut s, key(terminal.KEY_RIGHT)) is tui.Action.Redraw
-        assert handle_event(mut s, key(terminal.KEY_END)) is tui.Action.Redraw
+        assert handle_event(mut s, key(terminal.KEY_RIGHT), []) is tui.Action.Redraw
+        assert handle_event(mut s, key(terminal.KEY_END), []) is tui.Action.Redraw
         assert s.form.name.caret() == 2
         // Keys the input ignores redraw too (harmless: no visual change).
-        assert handle_event(mut s, key(terminal.KEY_F1)) is tui.Action.Redraw
+        assert handle_event(mut s, key(terminal.KEY_F1), []) is tui.Action.Redraw
         // Same contract in the project dialog.
         let p = new_state()
         ask_project(mut p)
         tap_text(mut p, "ab")
-        assert handle_event(mut p, key(terminal.KEY_HOME)) is tui.Action.Redraw
+        assert handle_event(mut p, key(terminal.KEY_HOME), []) is tui.Action.Redraw
         assert p.project_input.caret() == 0
     }
 }
@@ -464,5 +476,86 @@ test "empty list hints instead of opening editors" {
         // add still works on an empty list
         apply(mut s, .BeginAdd)
         assert s.mode is .Form
+    }
+}
+
+test "paste inserts clipboard text at the focused field's caret" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        assert tap_paste(mut s, "M3 bolt") is tui.Action.Redraw
+        assert s.form.name.text() == "M3 bolt"
+        assert s.form.name.caret() == 7
+    }
+}
+
+test "paste sanitizes single-line fields: newlines become spaces, escapes strip" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        tap_text(mut s, "ab")
+        tap_paste(mut s, "c\nd\u{1b}[31mef")
+        assert s.form.name.text() == "abc def"
+        assert s.form.name.caret() == 7
+    }
+}
+
+test "paste into numeric fields keeps only what typing allows" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        tap_text(mut s, "Gasket")
+        // Cost: letters and punctuation drop out, '.' stays.
+        apply(mut s, .Tab)
+        s.form.cost.set_text("") // clear the "0.00" prefill
+        tap_paste(mut s, "x1a2.50y")
+        assert s.form.cost.text() == "12.50"
+        // Quantity: '.' drops out as well.
+        apply(mut s, .Tab)
+        s.form.quantity.set_text("") // clear the "1" prefill
+        tap_paste(mut s, "12.7")
+        assert s.form.quantity.text() == "127"
+        apply(mut s, .Commit)
+        let last = s.items[2]
+        assert last.cost == 12.5
+        assert last.quantity == 127
+    }
+}
+
+test "paste reaches supplier and comments fields" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .EditField(.Supplier))
+        s.form.supplier.set_text("") // replace the prefilled value
+        tap_paste(mut s, "Acme Corp")
+        assert s.form.supplier.text() == "Acme Corp"
+        apply(mut s, .Tab) // focus 4: comments
+        tap_paste(mut s, "hex head\u{1b}[K")
+        assert s.form.comments.text() == "hex head"
+    }
+}
+
+test "paste fills the project-name input and commits" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        ask_project(mut s)
+        tap_paste(mut s, "Bridge\nWorks")
+        assert s.project_input.text() == "Bridge Works"
+        apply(mut s, .Commit)
+        assert s.mode is .Browse
+        assert s.project_name == "Bridge Works"
+    }
+}
+
+test "paste outside a dialog is ignored" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        assert tap_paste(mut s, "hello") is tui.Action.None
+        assert s.items.len() == 2
+        assert s.status == ""
+        // Same while the delete confirmation is open.
+        apply(mut s, .AskDelete)
+        assert tap_paste(mut s, "y") is tui.Action.None
+        assert s.items.len() == 2
     }
 }

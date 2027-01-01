@@ -104,14 +104,39 @@ priv fn browse_key(code: u32) -> Option<Msg> {
 /// One UI event: decode it, apply the message, and decide the runtime action.
 /// The form and project dialogs intercept structural keys and forward everything
 /// else to the native `tui.TextInputState` of the focused input.
-pub fn handle_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+///
+/// `rx` is the runtime's uncompacted input buffer: a `.Paste` event's span indexes
+/// it directly, so the buffer must stay valid until this call returns.
+pub fn handle_event(mut s: State, ev: terminal.Event, rx: [u8]) -> tui.Action needs { std.sys.Fs } {
     match s.mode {
-        .Form => return form_event(mut s, ev),
-        .AskProject => return project_event(mut s, ev),
+        .Form => return form_event(mut s, ev, rx),
+        .AskProject => return project_event(mut s, ev, rx),
         _ => {}
     }
     let .Some(msg) = key_to_msg(s, ev) else { return tui.Action.None }
     dispatch(mut s, msg)
+}
+
+/// Decode a bracketed-paste span against the uncompacted input buffer `rx`. The
+/// bytes come straight from the terminal and count as untrusted text: invalid
+/// UTF-8 becomes U+FFFD here; terminal hazards are stripped later by
+/// `TextInputState.paste`.
+priv fn paste_text(rx: [u8], span: std.bytes.Span) -> str {
+    let off = span.off.to_u64()
+    let end = off + span.len.to_u64()
+    if end > rx.len { return "" }
+    let bs: [u8] = rx[off..end]
+    let out = std.bytes.Bytes.with_capacity(bs.len())
+    out.push_bytes(bs)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Insert the pasted clipboard text into the dialog's focused input and redraw.
+/// `rx` is the uncompacted input buffer the paste span indexes.
+priv fn paste_dialog(mut s: State, span: std.bytes.Span, rx: [u8]) -> tui.Action {
+    let text = paste_text(rx, span)
+    if s.mode is .Form { form_paste(mut s, text) } else { project_paste(mut s, text) }
+    tui.Action.Redraw
 }
 
 /// Ctrl-C quits from anywhere; other ctrl chords belong to the text input
@@ -122,7 +147,9 @@ priv fn dialog_ctrl_c(code: u32, mods: u8) -> bool {
 
 /// Keys in the form dialog: Tab/Shift+Tab/↑/↓ cycle fields, Enter commits, Esc
 /// cancels; everything else edits the focused field's text at its caret.
-pub fn form_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+pub fn form_event(mut s: State, ev: terminal.Event, rx: [u8]) -> tui.Action needs { std.sys.Fs } {
+    // Bracketed paste inserts clipboard text at the focused field's caret.
+    if ev is .Paste { span } { return paste_dialog(mut s, span, rx) }
     let .Key { code, mods, kind, .. } = ev else { return tui.Action.None }
     if kind == terminal.KEY_RELEASE { return tui.Action.None }
     if dialog_ctrl_c(code, mods) { return dispatch(mut s, .Quit) }
@@ -143,7 +170,9 @@ pub fn form_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sy
 
 /// Keys in the project-name dialog: Enter commits, Esc cancels; everything else
 /// edits the input's text at its caret.
-pub fn project_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+pub fn project_event(mut s: State, ev: terminal.Event, rx: [u8]) -> tui.Action needs { std.sys.Fs } {
+    // Bracketed paste inserts clipboard text at the input's caret.
+    if ev is .Paste { span } { return paste_dialog(mut s, span, rx) }
     let .Key { code, mods, kind, .. } = ev else { return tui.Action.None }
     if kind == terminal.KEY_RELEASE { return tui.Action.None }
     if dialog_ctrl_c(code, mods) { return dispatch(mut s, .Quit) }
