@@ -103,11 +103,13 @@ test "add form dialog fills fields via tab and appends the item" {
         for c in "Washer".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Tab)
         assert s.form.focus == 1
+        while s.form.cost.len() > 0 { apply(mut s, .Backspace) } // clear the "0.00" prefill
         for c in "2.5".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Tab)
         apply(mut s, .TabBack) // back to cost, then forward again
         assert s.form.focus == 1
         apply(mut s, .Tab)
+        while s.form.quantity.len() > 0 { apply(mut s, .Backspace) } // clear the "1" prefill
         for c in "7".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Tab)
         for c in "Usco".chars() { apply(mut s, .TypeChar(c)) }
@@ -123,12 +125,29 @@ test "add form dialog fills fields via tab and appends the item" {
     }
 }
 
+test "typing just a name adds the item with default values" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        for c in "Screw".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit) // cost/quantity prefilled, supplier optional
+        assert s.items.len() == 3
+        let last = s.items[2]
+        assert last.name == "Screw"
+        assert last.cost == 0.0
+        assert last.quantity == 1
+        assert last.supplier == ""
+        assert s.mode is .Browse
+    }
+}
+
 test "add form rejects bad cost, focuses it, and stays open" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
         for c in "Bolt".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Tab)
+        while s.form.cost.len() > 0 { apply(mut s, .Backspace) } // clear the "0.00" prefill
         for c in "-3".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Commit)
         assert s.mode is .Form

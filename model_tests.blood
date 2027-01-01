@@ -59,6 +59,41 @@ test "bump_qty on empty list is a no-op" {
     assert s.items.len() == 0
 }
 
+test "add form prefills cost and quantity defaults" {
+    let s = new_state()
+    begin_add(mut s)
+    assert (s.mode is .Form)
+    assert s.form.focus == 0
+    assert s.form.name == ""
+    assert s.form.cost == "0.00"
+    assert s.form.quantity == "1"
+    assert s.form.supplier == "" // optional field starts empty
+}
+
+test "add form commits with just a name (defaults, empty supplier)" {
+    let s = new_state()
+    begin_add(mut s)
+    s.form.name = "Screw"
+    assert commit(mut s)
+    assert (s.mode is .Browse)
+    assert s.items.len() == 1
+    let it = s.items[0]
+    assert it.name == "Screw"
+    assert it.cost == 0.0
+    assert it.quantity == 1
+    assert it.supplier == ""
+}
+
+test "edit form accepts an empty supplier" {
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let s = state_with(items.to_vec())
+    begin_edit(mut s, .Supplier)
+    while s.form.supplier.len() > 0 { pop_char(mut s) }
+    assert commit(mut s)
+    assert (s.mode is .Browse)
+    assert s.items[0].supplier == ""
+}
+
 test "add form fills every field and appends the item" {
     let s = new_state()
     begin_add(mut s)
@@ -233,10 +268,11 @@ test "typing lands in the focused field only" {
     let s = new_state()
     begin_add(mut s)
     focus_field(mut s, 2) // quantity
+    pop_char(mut s) // clear the prefilled "1"
     push_char(mut s, '7')
     assert s.form.quantity == "7"
     assert s.form.name == ""
-    assert s.form.cost == ""
+    assert s.form.cost == "0.00" // untouched prefill
 }
 
 test "fmt_money formats two decimals" {

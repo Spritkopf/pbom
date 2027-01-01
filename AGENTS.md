@@ -16,6 +16,7 @@ The  goal of this package is to create a TUI application that manages the materi
 - The user can navigate the list with arrow keys (`j`/`k` also possible)
 - `Enter` opens the edit dialog for the item under the cursor
 - Adding and editing share one centered modal dialog that shows all fields (name, cost, quantity, supplier) at once: `n` adds a new material, `Enter` edits the cursor row
+- when adding a new material, the quantity field is pre-filled with `1` and the cost field is pre-filled with `0.00`, so that entering a name is enough to add a new material with default values for the other fields
 - In the dialog: `Tab`/`Shift+Tab` and `↓`/`↑` cycle the focused field (wrapping), `Enter` validates all fields and saves, `Esc` cancels; a validation error focuses the first invalid field and is shown inside the dialog
 - Edit a specific field directly by opening the dialog focused on it (Rename: `r`, Cost: `c`, Supplier: `s`)
 - Increase/decrease the quantity of the item on the cursor row with `+`/`-`
@@ -25,6 +26,13 @@ The  goal of this package is to create a TUI application that manages the materi
 - When opening the tool, it automatically loads the pbom.toml file in the current working directory if it exists
 - The toml file contains a general section with the project name
 - When the tool is opened without a pbom.toml file in the current working directory, it starts with an empty list of materials and asks for the project name in a centered modal dialog (the project name is stored in the general section of the toml file)
+
+# Material Properties
+
+- Name: string, non-empty after trim, mandatory
+- Cost: f64 (money with cents), mandatory, can be zero, displayed formatted with 2 decimals
+- Quantity: u64 (counts of materials), mandatory, can be zero
+- Supplier: string, optional, can be empty
 
 
 

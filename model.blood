@@ -94,10 +94,12 @@ pub fn bump_qty(mut s: State, delta: i64) {
     s.items[s.selected].quantity = q.to_u64()
 }
 
-/// Open the modal form to add a new item (all fields empty, focus on name).
+/// Open the modal form to add a new item (focus on name). Cost and quantity
+/// are prefilled with defaults (0.00 / 1) so typing a name alone is enough;
+/// supplier stays empty because it is optional.
 pub fn begin_add(mut s: State) {
     let return_to = s.mode
-    s.form = empty_form(return_to)
+    s.form = Form { name: "", cost: "0.00", quantity: "1", supplier: "", focus: 0, target: .None, return_to }
     s.mode = .Form
     s.status = ""
 }
@@ -231,11 +233,7 @@ pub fn commit(mut s: State) -> bool {
         s.status = "quantity must be a whole number >= 0"
         return false
     }
-    if !valid_name(s.form.supplier) {
-        s.form.focus = 3
-        s.status = "supplier must not be empty"
-        return false
-    }
+    // Supplier is optional: any value, including empty, commits.
     let name = s.form.name.trim().clone()
     let supplier = s.form.supplier.trim().clone()
     match s.form.target {
