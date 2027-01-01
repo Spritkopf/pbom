@@ -22,14 +22,19 @@ pub fn main() -> u8 {
 }
 
 /// Initial state: auto-load pbom.toml from the working directory when it exists.
+/// Without a file, start empty and ask for the project name in a modal dialog.
 priv fn startup_state() -> State needs { std.sys.Fs } {
     let s = new_state()
     let exists = std.sys.Fs.exists(DEFAULT_FILE) catch { std.sys.IoError { .. } => false }
-    if !exists { return s }
+    if !exists {
+        ask_project(mut s)
+        return s
+    }
     match load(DEFAULT_FILE) {
-        .Ok(items) => {
+        .Ok((items, project_name)) => {
             let n = items.len()
             let loaded = state_with(items)
+            loaded.project_name = project_name
             loaded.status = "loaded ${std.text.show(n)} items from ${DEFAULT_FILE}"
             loaded
         }

@@ -21,6 +21,8 @@ pub enum Mode {
     /// The modal form dialog is open (add new item or edit the target item).
     Form,
     ConfirmDelete,
+    /// No pbom.toml was found at startup: ask for the project name first.
+    AskProject,
 }
 
 /// The modal form dialog: raw text per field, the focused field, and what is
@@ -40,16 +42,20 @@ pub struct Form {
 
 pub struct State {
     pub items: Vec<Item>,
+    /// Project name from the toml `[general]` section ("" when unset).
+    pub project_name: str,
     pub selected: u64,
     pub mode: Mode,
     /// The modal form dialog state (only meaningful while `mode` is `.Form`).
     pub form: Form,
+    /// Raw text of the project-name dialog (only meaningful while `mode` is `.AskProject`).
+    pub project_input: str,
     /// One-line message for the status bar ("" when idle).
     pub status: str,
 }
 
 pub fn new_state() -> State {
-    State { items: [], selected: 0, mode: .Browse, form: empty_form(.Browse), status: "" }
+    State { items: [], project_name: "", selected: 0, mode: .Browse, form: empty_form(.Browse), project_input: "", status: "" }
 }
 
 priv fn empty_form(return_to: Mode) -> Form {
@@ -139,9 +145,43 @@ pub fn cancel(mut s: State) {
     match s.mode {
         .Form => { s.mode = s.form.return_to }
         .ConfirmDelete => { s.mode = .Browse }
+        .AskProject => { s.mode = .Browse }
         _ => {}
     }
     s.status = ""
+}
+
+/// Open the project-name dialog (startup without a pbom.toml file).
+pub fn ask_project(mut s: State) {
+    s.mode = .AskProject
+    s.project_input = ""
+    s.status = ""
+}
+
+/// Append one Unicode scalar to the project-name input.
+pub fn push_project_char(mut s: State, c: u32) {
+    if !(s.mode is .AskProject) { return }
+    std.text.push_scalar(mut s.project_input, c)
+}
+
+/// Remove the last character of the project-name input (UTF-8 aware).
+pub fn pop_project_char(mut s: State) {
+    if !(s.mode is .AskProject) { return }
+    pop_scalar(mut s.project_input)
+}
+
+/// Commit the project name. Rejects empty input; on success closes the dialog.
+pub fn commit_project(mut s: State) -> bool {
+    if !(s.mode is .AskProject) { return false }
+    let name = s.project_input.trim()
+    if name.len() == 0 {
+        s.status = "project name must not be empty"
+        return false
+    }
+    s.project_name = name.clone()
+    s.mode = .Browse
+    s.status = ""
+    true
 }
 
 /// Append one Unicode scalar to the focused form field.

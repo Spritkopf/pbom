@@ -24,14 +24,22 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
     if s.mode is .Form {
         draw_form_dialog(s, mut v)
     }
+    if s.mode is .AskProject {
+        draw_project_dialog(s, mut v)
+    }
 }
 
 priv fn draw_header(s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
     let total = fmt_money(total_cost(s.items))
     let summary = "${std.text.show(s.items.len())} items · total ${total}"
+    let title = if s.project_name.len() > 0 {
+        "pbom — ${s.project_name}"
+    } else {
+        "pbom — project bill of materials"
+    }
     v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
-        v.text("pbom — project bill of materials", foreground: th.title.foreground, attributes: th.title.attributes, bold: true)
+        v.text(title, foreground: th.title.foreground, attributes: th.title.attributes, bold: true)
         v.spacer(.Fill, .fixed(1))
         v.text(summary, foreground: th.quiet.foreground, attributes: th.quiet.attributes)
     }
@@ -74,11 +82,15 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     }
 }
 
-/// The prompt line: delete confirmation or the status message. The modal form
-/// dialog carries its own text, so nothing is drawn there.
+/// The prompt line: delete confirmation or the status message. The modal dialogs
+/// carry their own text, so nothing is drawn there.
 priv fn draw_prompt(s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
-    if s.mode is .Form { return }
+    match s.mode {
+        .Form => return,
+        .AskProject => return,
+        _ => {}
+    }
     let (text, fg, attrs) = prompt_parts(s, th)
     if text.len() == 0 { return }
     v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
@@ -96,6 +108,29 @@ priv fn prompt_parts(s: State, th: tui.Theme) -> (str, ui.tokens.PackedColor, u1
                 (s.status.clone(), th.ok.foreground, th.ok.attributes)
             }
         }
+    }
+}
+
+/// The startup project-name dialog: one input row, the validation message, and
+/// a hint line. Shown when pbom.toml was missing at startup.
+priv fn draw_project_dialog(s: State, mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let overlay = tui.Overlay { width: .fixed(56), height: .Hug, backdrop: true, backdrop_alpha: 96 }
+    tui.kit.modal(mut v, "project", "new project — name it", overlay) { mut v =>
+        v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+            v.text("project name", foreground: th.accent.foreground, attributes: th.accent.attributes)
+            v.text("${s.project_input}\u{2595}", foreground: th.accent.foreground, attributes: th.accent.attributes)
+        }
+        if s.status.len() > 0 {
+            v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
+                v.text(s.status.clone(), foreground: th.danger.foreground, attributes: th.danger.attributes)
+            }
+        }
+        let hints: Vec<tui.kit.KeyHint> = [
+            tui.kit.KeyHint { key: "enter", label: "confirm" },
+            tui.kit.KeyHint { key: "esc", label: "skip" },
+        ]
+        tui.kit.key_hints(mut v, "project-hints", hints)
     }
 }
 
@@ -156,6 +191,7 @@ priv fn pad_label(lab: str) -> str {
 priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
     match s.mode {
         .Form => {}
+        .AskProject => {}
         .ConfirmDelete => {
             let hints: Vec<tui.kit.KeyHint> = [
                 tui.kit.KeyHint { key: "y", label: "confirm" },

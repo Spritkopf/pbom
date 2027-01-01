@@ -4,13 +4,15 @@ namespace pbom
 
 pub const DEFAULT_FILE: str = "pbom.toml"
 
-/// Encode items as a TOML document of `[[item]]` tables.
-pub fn encode(items: Vec<Item>) -> str {
-    let out = ""
+/// Encode items as a TOML document: a `[general]` section with the project
+/// name, followed by `[[item]]` tables.
+pub fn encode(items: Vec<Item>, project_name: str) -> str {
+    let out = "[general]\nname = "
+    out.push(toml.format_toml_string(project_name))
+    out.push("\n")
     for i in 0..items.len() {
         let it = items[i]
-        if i > 0 { out.push("\n") }
-        out.push("[[item]]\n")
+        out.push("\n[[item]]\n")
         out.push("name = ")
         out.push(toml.format_toml_string(it.name))
         out.push("\ncost = ")
@@ -35,15 +37,33 @@ priv fn fmt_toml_float(x: f64) -> str {
     out
 }
 
-/// Decode a TOML document of `[[item]]` tables into items.
-/// Errors are human-readable messages suitable for the status line.
-pub fn decode(text: str) -> Result<Vec<Item>, str> {
+/// Decode a TOML document: the optional `[general]` section (project name)
+/// plus `[[item]]` tables. Errors are human-readable messages for the status line.
+pub fn decode(text: str) -> Result<(Vec<Item>, str), str> {
     let root = toml.parse(text) catch {
         toml.Error { line, col, msg, .. } => return .Err("toml error at line ${line} col ${col}: ${msg}")
     }
     let .Table(entries) = root else { return .Err("root is not a table") }
-    if entries.len() == 0 { return .Ok([]) }
+    // The [general] section carries the project name; files without it load with "".
+    let project_name = ""
+    match root.get_table("general") {
+        .Some(general) => {
+            let .Some(name) = general.get_str("name") else {
+                return .Err("[general]: missing or non-string 'name'")
+            }
+            project_name = name
+        }
+        .None => {}
+    }
+    if entries.len() == 0 { return .Ok(([], project_name)) }
     let .Some(arr) = root.get_array("item") else {
+        // A document that only carries [general] (a fresh project, no items yet)
+        // is valid; anything else without [[item]] tables is an error.
+        let only_general = true
+        for e in entries {
+            if e.key != "general" { only_general = false }
+        }
+        if only_general { return .Ok(([], project_name)) }
         return .Err("no [[item]] tables found")
     }
     let items: Vec<Item> = []
@@ -69,11 +89,11 @@ pub fn decode(text: str) -> Result<Vec<Item>, str> {
         }
         items.push(Item { name, cost, quantity: q.to_u64(), supplier })
     }
-    .Ok(items)
+    .Ok((items, project_name))
 }
 
 /// Read and decode the TOML file at `path`. Missing file is an error message.
-pub fn load(path: str) -> Result<Vec<Item>, str> needs { std.sys.Fs } {
+pub fn load(path: str) -> Result<(Vec<Item>, str), str> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { .. } => return .Err("could not read ${path}"),
         std.Malformed { .. } => return .Err("${path} is not valid UTF-8"),
@@ -81,9 +101,10 @@ pub fn load(path: str) -> Result<Vec<Item>, str> needs { std.sys.Fs } {
     decode(text)
 }
 
-/// Encode `items` and write them atomically to `path`. Ok carries a status message.
-pub fn save(path: str, move items: Vec<Item>) -> Result<str, str> needs { std.sys.Fs } {
-    let text = encode(items)
+/// Encode `items` and the project name and write them atomically to `path`.
+/// Ok carries a status message.
+pub fn save(path: str, move items: Vec<Item>, project_name: str) -> Result<str, str> needs { std.sys.Fs } {
+    let text = encode(items, project_name)
     let bytes = std.bytes.of_str(text)
     std.sys.Fs.write_atomic(path, bytes) catch {
         std.sys.IoError { .. } => return .Err("could not write ${path}")

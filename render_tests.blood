@@ -104,3 +104,36 @@ test "hints reflect the current mode" {
     assert app.contains("save/load")
     assert app.contains("quit")
 }
+
+test "startup dialog asks for the project name" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = new_state()
+        ask_project(mut s)
+        for c in "Bridge".chars() { apply(mut s, .TypeChar(c)) }
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("project name")
+        assert app.contains("Bridge")
+        assert app.contains("confirm")
+    }
+}
+
+test "startup dialog shows the validation error inside" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = new_state()
+        ask_project(mut s)
+        apply(mut s, .Commit) // empty name: error inside the dialog
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("project name must not be empty")
+        assert (s.mode is .AskProject) // still open
+    }
+}
+
+test "header shows the project name once set" {
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let s = sample()
+    s.project_name = "Bridge"
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("pbom — Bridge")
+}

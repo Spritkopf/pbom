@@ -23,7 +23,8 @@ The  goal of this package is to create a TUI application that manages the materi
 - The pbom can be saved as a toml file (shortcut: `S`) and loaded from a toml file (shortcut: `L`)
 - Quit with `q` or Ctrl-C
 - When opening the tool, it automatically loads the pbom.toml file in the current working directory if it exists
-
+- The toml file contains a general section with the project name
+- When the tool is opened without a pbom.toml file in the current working directory, it starts with an empty list of materials and asks for the project name in a centered modal dialog (the project name is stored in the general section of the toml file)
 
 
 

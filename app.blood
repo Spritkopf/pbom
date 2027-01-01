@@ -25,7 +25,7 @@ pub enum Msg {
     Commit,
     /// Esc (or n in the confirmation): abandon the current mode.
     Cancel,
-    /// A printable Unicode scalar typed while a form is open.
+    /// A printable Unicode scalar typed while a form or the project dialog is open.
     TypeChar(u32),
     Backspace,
     Save,
@@ -49,6 +49,7 @@ pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
     match s.mode {
         .Form => form_key(code, mods),
         .ConfirmDelete => confirm_key(code),
+        .AskProject => ask_project_key(code),
         .Browse => browse_key(code),
     }
 }
@@ -72,6 +73,15 @@ priv fn confirm_key(code: u32) -> Option<Msg> {
     if code == 'y' || code == 'Y' { return .Some(.ConfirmYes) }
     // n, esc, or anything else cancels (matches the confirmation prompt text).
     .Some(.Cancel)
+}
+
+/// Keys in the project-name dialog: text, backspace, enter commits, esc cancels.
+priv fn ask_project_key(code: u32) -> Option<Msg> {
+    if code == terminal.KEY_ENTER { return .Some(.Commit) }
+    if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
+    if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
+    if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
+    .None
 }
 
 priv fn browse_key(code: u32) -> Option<Msg> {
@@ -118,10 +128,16 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         .Tab => focus_field(mut s, 1),
         .TabBack => focus_field(mut s, -1),
         .ConfirmYes => delete_selected(mut s),
-        .Commit => { let _ = commit(mut s) }
+        .Commit => {
+            if s.mode is .AskProject { let _ = commit_project(mut s) } else { let _ = commit(mut s) }
+        }
         .Cancel => cancel(mut s),
-        .TypeChar(c) => push_char(mut s, c),
-        .Backspace => pop_char(mut s),
+        .TypeChar(c) => {
+            if s.mode is .AskProject { push_project_char(mut s, c) } else { push_char(mut s, c) }
+        }
+        .Backspace => {
+            if s.mode is .AskProject { pop_project_char(mut s) } else { pop_char(mut s) }
+        }
         .Save => do_save(mut s),
         .Load => do_load(mut s),
         .Quit => {}
@@ -153,7 +169,7 @@ priv fn edit_item_with_hint(mut s: State) {
 }
 
 priv fn do_save(mut s: State) needs { std.sys.Fs } {
-    match save(DEFAULT_FILE, s.items.clone()) {
+    match save(DEFAULT_FILE, s.items.clone(), s.project_name) {
         .Ok(msg) => s.status = msg,
         .Err(msg) => s.status = msg,
     }
@@ -161,10 +177,12 @@ priv fn do_save(mut s: State) needs { std.sys.Fs } {
 
 priv fn do_load(mut s: State) needs { std.sys.Fs } {
     match load(DEFAULT_FILE) {
-        .Ok(items) => {
+        .Ok((items, project_name)) => {
             let n = items.len()
-            s = state_with(items)
-            s.status = "loaded ${std.text.show(n)} items from ${DEFAULT_FILE}"
+            let loaded = state_with(items)
+            loaded.project_name = project_name
+            loaded.status = "loaded ${std.text.show(n)} items from ${DEFAULT_FILE}"
+            s = loaded
         }
         .Err(msg) => s.status = msg,
     }

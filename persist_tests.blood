@@ -1,9 +1,11 @@
 /// Tests for TOML encode/decode and file persistence.
 namespace pbom
 
-test "encode writes [[item]] tables" {
+test "encode writes a [general] section and [[item]] tables" {
     let items = [Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" }]
-    let text = encode(items.to_vec())
+    let text = encode(items.to_vec(), "Bridge")
+    assert text.contains("[general]")
+    assert text.contains("name = \"Bridge\"")
     assert text.contains("[[item]]")
     assert text.contains("name = \"Oak plank\"")
     assert text.contains("cost = 12.5")
@@ -13,8 +15,8 @@ test "encode writes [[item]] tables" {
 
 test "encode escapes special characters" {
     let items = [Item { name: "a \"quoted\" name", cost: 1.0, quantity: 1, supplier: "back\\slash" }]
-    let text = encode(items.to_vec())
-    let .Ok(back) = decode(text) else { assert false }
+    let text = encode(items.to_vec(), "")
+    let .Ok((back, _)) = decode(text) else { assert false }
     assert back.len() == 1u64
     assert back[0].name == "a \"quoted\" name"
     assert back[0].supplier == "back\\slash"
@@ -22,18 +24,19 @@ test "encode escapes special characters" {
 
 test "encode keeps whole floats as floats" {
     let items = [Item { name: "x", cost: 12.0, quantity: 1, supplier: "" }]
-    let text = encode(items.to_vec())
+    let text = encode(items.to_vec(), "")
     assert text.contains("cost = 12.0")
 }
 
-test "round trip preserves items" {
+test "round trip preserves items and the project name" {
     let items = [
         Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" },
         Item { name: "Steel bolt", cost: 0.25, quantity: 100, supplier: "MetalWorks" },
         Item { name: "Ünïcødé widget", cost: 999999.99, quantity: 0, supplier: "" },
     ]
-    let text = encode(items.to_vec())
-    let .Ok(back) = decode(text) else { assert false }
+    let text = encode(items.to_vec(), "My \"Project\"")
+    let .Ok((back, project)) = decode(text) else { assert false }
+    assert project == "My \"Project\""
     assert back.len() == 3u64
     assert back[0].name == "Oak plank"
     assert back[0].cost == 12.5
@@ -49,13 +52,35 @@ test "round trip preserves items" {
 
 test "decode accepts integer cost as float" {
     let text = "[[item]]\nname = \"x\"\ncost = 3\nquantity = 1\nsupplier = \"s\"\n"
-    let .Ok(items) = decode(text) else { assert false }
+    let .Ok((items, project)) = decode(text) else { assert false }
     assert items[0].cost == 3.0
+    // No [general] section: the project name loads as empty.
+    assert project == ""
+}
+
+test "decode reads the project name from [general]" {
+    let text = "[general]\nname = \"Bridge\"\n\n[[item]]\nname = \"x\"\ncost = 1.0\nquantity = 1\nsupplier = \"s\"\n"
+    let .Ok((items, project)) = decode(text) else { assert false }
+    assert project == "Bridge"
+    assert items.len() == 1u64
+}
+
+test "decode accepts a [general] document without items" {
+    let text = "[general]\nname = \"Fresh\"\n"
+    let .Ok((items, project)) = decode(text) else { assert false }
+    assert items.len() == 0u64
+    assert project == "Fresh"
+}
+
+test "decode rejects a [general] section without a name" {
+    let .Err(msg) = decode("[general]\ntitle = \"x\"\n") else { assert false }
+    assert msg.contains("name")
 }
 
 test "decode empty document gives no items" {
-    let .Ok(items) = decode("") else { assert false }
+    let .Ok((items, project)) = decode("") else { assert false }
     assert items.len() == 0u64
+    assert project == ""
 }
 
 test "decode rejects malformed toml" {
@@ -88,9 +113,10 @@ test "decode rejects non-string name" {
 test "save and load round-trip through memory fs" {
     provide { std.sys.MemFs } {
         let items = [Item { name: "Oak plank", cost: 12.5, quantity: 4, supplier: "TimberCo" }]
-        let .Ok(msg) = save(DEFAULT_FILE, move items.to_vec()) else { assert false }
+        let .Ok(msg) = save(DEFAULT_FILE, move items.to_vec(), "Bridge") else { assert false }
         assert msg.contains("saved 1 items")
-        let .Ok(back) = load(DEFAULT_FILE) else { assert false }
+        let .Ok((back, project)) = load(DEFAULT_FILE) else { assert false }
+        assert project == "Bridge"
         assert back.len() == 1u64
         assert back[0].name == "Oak plank"
         assert back[0].cost == 12.5

@@ -215,6 +215,59 @@ test "save writes the toml file and load restores it" {
     }
 }
 
+test "save keeps the project name and load restores it" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        s.project_name = "Bridge"
+        apply(mut s, .Save)
+        assert s.status.contains("saved 2 items")
+        apply(mut s, .AskDelete)
+        apply(mut s, .ConfirmYes)
+        apply(mut s, .Load)
+        assert s.items.len() == 2
+        assert s.project_name == "Bridge"
+    }
+}
+
+test "project dialog keys: text, backspace, enter commits, esc cancels" {
+    let s = new_state()
+    ask_project(mut s)
+    assert (s.mode is .AskProject)
+    // Browse shortcuts must not fire while the dialog is open.
+    assert key_to_msg(s, key('q')) is .Some(.TypeChar('q'))
+    assert key_to_msg(s, key('n')) is .Some(.TypeChar('n'))
+    assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
+    assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
+    assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
+}
+
+test "project name dialog validates and commits" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        ask_project(mut s)
+        apply(mut s, .Commit) // empty input: error, stays open
+        assert (s.mode is .AskProject)
+        assert s.status == "project name must not be empty"
+        for c in " Bridge ".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        assert (s.mode is .Browse)
+        assert s.project_name == "Bridge" // trimmed
+    }
+}
+
+test "project dialog backspace edits and esc skips" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        ask_project(mut s)
+        for c in "abc".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Backspace)
+        assert s.project_input == "ab"
+        apply(mut s, .Cancel)
+        assert (s.mode is .Browse)
+        assert s.project_name == ""
+    }
+}
+
 test "load of a missing file reports on the status line" {
     provide { std.sys.MemFs } {
         let s = new_state()
