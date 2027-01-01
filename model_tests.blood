@@ -1,6 +1,26 @@
 /// Unit tests for the pure model in model.blood.
 namespace pbom
 
+/// Simulate pressing one key on the focused form field, like a user would.
+priv fn press_form(mut s: State, code: u32) {
+    let _ = form_edit_key(mut s, tui.KeyEvent { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+/// Type `text` into the focused form field one character at a time.
+priv fn type_form(mut s: State, text: str) {
+    let i = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        press_form(mut s, d.c)
+        i += d.len
+    }
+}
+
+/// Simulate pressing one key on the project-name input.
+priv fn press_project(mut s: State, code: u32) {
+    let _ = project_edit_key(mut s, tui.KeyEvent { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
 test "new state starts empty in browse mode" {
     let s = new_state()
     assert s.items.len() == 0
@@ -64,17 +84,19 @@ test "add form prefills cost and quantity defaults" {
     begin_add(mut s)
     assert (s.mode is .Form)
     assert s.form.focus == 0
-    assert s.form.name == ""
-    assert s.form.cost == "0.00"
-    assert s.form.quantity == "1"
-    assert s.form.supplier == "" // optional field starts empty
-    assert s.form.comments == "" // optional field starts empty
+    assert s.form.name.text() == ""
+    assert s.form.cost.text() == "0.00"
+    assert s.form.quantity.text() == "1"
+    assert s.form.supplier.text() == "" // optional field starts empty
+    assert s.form.comments.text() == "" // optional field starts empty
+    // The caret of a prefilled field sits at the end of its text.
+    assert s.form.cost.caret() == 4
 }
 
 test "add form commits with just a name (defaults, empty supplier)" {
     let s = new_state()
     begin_add(mut s)
-    s.form.name = "Screw"
+    type_form(mut s, "Screw")
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 1
@@ -89,7 +111,7 @@ test "edit form accepts an empty supplier" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Supplier)
-    while s.form.supplier.len() > 0 { pop_char(mut s) }
+    s.form.supplier.set_text("")
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items[0].supplier == ""
@@ -101,15 +123,15 @@ test "add form fills every field and appends the item" {
     assert (s.mode is .Form)
     assert s.form.focus == 0
     assert s.form.target is .None
-    s.form.name = "Oak plank"
+    type_form(mut s, "Oak plank")
     focus_field(mut s, 1)
-    s.form.cost = "12.5"
+    s.form.cost.set_text("12.5")
     focus_field(mut s, 1)
-    s.form.quantity = "4"
+    s.form.quantity.set_text("4")
     focus_field(mut s, 1)
-    s.form.supplier = "TimberCo"
+    s.form.supplier.set_text("TimberCo")
     focus_field(mut s, 1)
-    s.form.comments = "glue before drilling"
+    type_form(mut s, "glue before drilling")
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 1
@@ -125,35 +147,35 @@ test "add form fills every field and appends the item" {
 test "add form rejects invalid fields and focuses them" {
     let s = new_state()
     begin_add(mut s)
-    s.form.name = "   "
+    type_form(mut s, "   ")
     assert !commit(mut s)
     assert s.form.focus == 0
     assert (s.mode is .Form)
-    s.form.name = "Oak"
+    s.form.name.set_text("Oak")
     focus_field(mut s, 1)
-    s.form.cost = "-3"
+    s.form.cost.set_text("-3")
     assert !commit(mut s)
     assert s.form.focus == 1
     assert s.status.contains("cost")
-    s.form.cost = "3"
+    s.form.cost.set_text("3")
     focus_field(mut s, 1) // -> quantity
-    s.form.quantity = "1.5"
+    s.form.quantity.set_text("1.5")
     assert !commit(mut s)
     assert s.form.focus == 2
-    s.form.quantity = "2"
+    s.form.quantity.set_text("2")
     focus_field(mut s, 1) // -> supplier
-    s.form.supplier = "Timber"
+    s.form.supplier.set_text("Timber")
     assert commit(mut s)
 }
 
 test "add form cancels back to the mode it opened from" {
     let s = new_state()
     begin_add(mut s)
-    s.form.name = "half typed"
+    type_form(mut s, "half typed")
     cancel(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 0
-    assert s.form.name == "half typed" // form data persists until the next open
+    assert s.form.name.text() == "half typed" // form data persists until the next open
 }
 
 test "tab cycles focus and wraps around" {
@@ -177,18 +199,18 @@ test "tab cycles focus and wraps around" {
 test "comments are optional and trimmed on commit" {
     let s = new_state()
     begin_add(mut s)
-    s.form.name = "Bolt"
+    type_form(mut s, "Bolt")
     focus_field(mut s, 1) // cost
     focus_field(mut s, 1) // quantity
     focus_field(mut s, 1) // supplier
     focus_field(mut s, 1) // comments
     assert s.form.focus == 4
-    s.form.comments = "  do not tighten  "
+    type_form(mut s, "  do not tighten  ")
     assert commit(mut s)
     assert s.items[0].comments == "do not tighten"
     // Empty comments commit fine too.
     begin_add(mut s)
-    s.form.name = "Nut"
+    type_form(mut s, "Nut")
     assert commit(mut s)
     assert s.items[1].comments == ""
 }
@@ -199,8 +221,8 @@ test "edit form prefills and focuses the comments field" {
     begin_edit(mut s, .Comments)
     assert (s.mode is .Form)
     assert s.form.focus == 4
-    assert s.form.comments == "fragile"
-    while s.form.comments.len() > 0 { pop_char(mut s) }
+    assert s.form.comments.text() == "fragile"
+    s.form.comments.set_text("")
     assert commit(mut s)
     assert s.items[0].comments == ""
 }
@@ -209,11 +231,10 @@ test "typing lands in the comments field when focused" {
     let s = new_state()
     begin_add(mut s)
     focus_field(mut s, 4)
-    push_char(mut s, 'x')
-    push_char(mut s, '\u{e4}')
-    assert s.form.comments == "x\u{e4}"
-    pop_char(mut s)
-    assert s.form.comments == "x"
+    type_form(mut s, "x\u{e4}")
+    assert s.form.comments.text() == "x\u{e4}"
+    press_form(mut s, terminal.KEY_BACKSPACE)
+    assert s.form.comments.text() == "x"
 }
 
 test "edit form is prefilled and focused on the requested field" {
@@ -223,11 +244,11 @@ test "edit form is prefilled and focused on the requested field" {
     assert (s.mode is .Form)
     assert s.form.focus == 1
     assert s.form.target is .Some(0)
-    assert s.form.name == "a"
-    assert s.form.cost == "1.00"
-    assert s.form.quantity == "2"
-    assert s.form.supplier == "s"
-    s.form.cost = "9.99"
+    assert s.form.name.text() == "a"
+    assert s.form.cost.text() == "1.00"
+    assert s.form.quantity.text() == "2"
+    assert s.form.supplier.text() == "s"
+    s.form.cost.set_text("9.99")
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items[0].cost == 9.99
@@ -237,7 +258,7 @@ test "edit form rejects invalid input and stays open" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Quantity)
-    s.form.quantity = "abc"
+    s.form.quantity.set_text("abc")
     assert !commit(mut s)
     assert (s.mode is .Form)
     assert s.items[0].quantity == 2
@@ -247,7 +268,7 @@ test "edit form rejects an empty name" {
     let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Name)
-    s.form.name = "  "
+    s.form.name.set_text("  ")
     assert !commit(mut s)
     assert s.items[0].name == "a"
 }
@@ -259,8 +280,8 @@ test "edit_selected opens the dialog on the name field and cancels to browse" {
     assert (s.mode is .Form)
     assert s.form.focus == 0
     assert s.form.target is .Some(0)
-    assert s.form.name == "a"
-    assert s.form.cost == "1.00"
+    assert s.form.name.text() == "a"
+    assert s.form.cost.text() == "1.00"
     cancel(mut s)
     assert (s.mode is .Browse)
     assert s.items[0].name == "a"
@@ -295,32 +316,30 @@ test "ask_delete without items stays in browse" {
     assert (s.mode is .Browse)
 }
 
-test "pop_char removes whole utf8 characters from the focused field" {
+test "backspace deletes whole utf8 characters from the focused field" {
     let s = new_state()
     begin_add(mut s)
-    push_char(mut s, 'a')
-    push_char(mut s, '\u{e4}')
-    push_char(mut s, 'b')
-    assert s.form.name == "a\u{e4}b"
-    pop_char(mut s)
-    assert s.form.name == "a\u{e4}"
-    pop_char(mut s)
-    assert s.form.name == "a"
-    pop_char(mut s)
-    assert s.form.name == ""
-    pop_char(mut s)
-    assert s.form.name == ""
+    type_form(mut s, "a\u{e4}b")
+    assert s.form.name.text() == "a\u{e4}b"
+    press_form(mut s, terminal.KEY_BACKSPACE)
+    assert s.form.name.text() == "a\u{e4}"
+    press_form(mut s, terminal.KEY_BACKSPACE)
+    assert s.form.name.text() == "a"
+    press_form(mut s, terminal.KEY_BACKSPACE)
+    assert s.form.name.text() == ""
+    press_form(mut s, terminal.KEY_BACKSPACE) // past the start is a no-op
+    assert s.form.name.text() == ""
 }
 
 test "typing lands in the focused field only" {
     let s = new_state()
     begin_add(mut s)
     focus_field(mut s, 2) // quantity
-    pop_char(mut s) // clear the prefilled "1"
-    push_char(mut s, '7')
-    assert s.form.quantity == "7"
-    assert s.form.name == ""
-    assert s.form.cost == "0.00" // untouched prefill
+    press_form(mut s, terminal.KEY_BACKSPACE) // clear the prefilled "1"
+    type_form(mut s, "7")
+    assert s.form.quantity.text() == "7"
+    assert s.form.name.text() == ""
+    assert s.form.cost.text() == "0.00" // untouched prefill
 }
 
 test "fmt_money formats two decimals" {
@@ -358,84 +377,74 @@ test "field labels" {
     assert field_label(.Supplier) == "supplier"
     assert field_label(.Comments) == "comments"
 }
+
 test "caret moves left and right within the focused field" {
     let s = new_state()
     begin_add(mut s)
-    for c in "abc".chars() { push_char(mut s, c) }
-    assert s.form.name == "abc"
-    assert s.form.carets[0] == 3
-    move_form_caret(mut s, -1)
-    move_form_caret(mut s, -1)
-    assert s.form.carets[0] == 1 // between 'a' and 'b'
-    push_char(mut s, 'x')
-    assert s.form.name == "axbc"
-    assert s.form.carets[0] == 2 // just past the inserted 'x'
-    pop_char(mut s) // caret sits right behind 'x': backspace removes it
-    assert s.form.name == "abc"
-    assert s.form.carets[0] == 1
-    move_form_caret(mut s, 1)
-    assert s.form.carets[0] == 2
+    type_form(mut s, "abc")
+    assert s.form.name.text() == "abc"
+    assert s.form.name.caret() == 3
+    press_form(mut s, terminal.KEY_LEFT)
+    press_form(mut s, terminal.KEY_LEFT)
+    assert s.form.name.caret() == 1 // between 'a' and 'b'
+    type_form(mut s, "x")
+    assert s.form.name.text() == "axbc"
+    assert s.form.name.caret() == 2 // just past the inserted 'x'
+    press_form(mut s, terminal.KEY_BACKSPACE) // caret sits right behind 'x': backspace removes it
+    assert s.form.name.text() == "abc"
+    assert s.form.name.caret() == 1
+    press_form(mut s, terminal.KEY_RIGHT)
+    assert s.form.name.caret() == 2
 }
 
 test "caret clamps at both ends of the field" {
     let s = new_state()
     begin_add(mut s)
-    move_form_caret(mut s, -1)
-    assert s.form.carets[0] == 0
-    for c in "ab".chars() { push_char(mut s, c) }
-    move_form_caret(mut s, 5)
-    assert s.form.carets[0] == 2 // clamped to end
-    move_form_caret(mut s, -9)
-    assert s.form.carets[0] == 0 // clamped to start
+    press_form(mut s, terminal.KEY_LEFT)
+    assert s.form.name.caret() == 0
+    type_form(mut s, "ab")
+    for _ in 0..5 { press_form(mut s, terminal.KEY_RIGHT) }
+    assert s.form.name.caret() == 2 // clamped to end
+    for _ in 0..9 { press_form(mut s, terminal.KEY_LEFT) }
+    assert s.form.name.caret() == 0 // clamped to start
 }
 
 test "backspace deletes the character before the caret, utf8 aware" {
     let s = new_state()
     begin_add(mut s)
-    for c in "a\u{e4}b".chars() { push_char(mut s, c) }
-    assert s.form.name == "a\u{e4}b"
-    move_form_caret(mut s, -1) // caret between ä and b
-    pop_char(mut s)            // must remove the whole 'ä', not a half byte
-    assert s.form.name == "ab"
-    assert s.form.carets[0] == 1
+    type_form(mut s, "a\u{e4}b")
+    assert s.form.name.text() == "a\u{e4}b"
+    press_form(mut s, terminal.KEY_LEFT) // caret between ä and b
+    press_form(mut s, terminal.KEY_BACKSPACE) // must remove the whole 'ä', not a half byte
+    assert s.form.name.text() == "ab"
+    assert s.form.name.caret() == 1
 }
 
 test "each field keeps its own caret across focus changes" {
     let s = new_state()
     begin_add(mut s)
-    for c in "abc".chars() { push_char(mut s, c) }
-    move_form_caret(mut s, -2) // name caret at 1
-    focus_field(mut s, 1)      // cost ("0.00", caret at end)
-    assert s.form.carets[1] == 4
-    push_char(mut s, '5')
-    assert s.form.cost == "0.005"
-    focus_field(mut s, -1)     // back to name
-    assert s.form.carets[0] == 1
-    push_char(mut s, 'x')
-    assert s.form.name == "axbc"
+    type_form(mut s, "abc")
+    press_form(mut s, terminal.KEY_LEFT) // name caret at 2
+    press_form(mut s, terminal.KEY_LEFT) // name caret at 1
+    focus_field(mut s, 1)                // cost ("0.00", caret at end)
+    assert s.form.cost.caret() == 4
+    type_form(mut s, "5")
+    assert s.form.cost.text() == "0.005"
+    focus_field(mut s, -1) // back to name
+    assert s.form.name.caret() == 1
+    type_form(mut s, "x")
+    assert s.form.name.text() == "axbc"
 }
 
 test "project dialog caret moves and edits in place" {
     let s = new_state()
     ask_project(mut s)
-    for c in "abc".chars() { push_project_char(mut s, c) }
-    move_project_caret(mut s, -1)
-    push_project_char(mut s, 'x')
-    assert s.project_input == "abxc"
-    pop_project_char(mut s) // removes the 'x' before the caret
-    assert s.project_input == "abc"
-    assert s.project_caret == 2
-}
-
-test "field_with_caret splices the marker at the caret offset" {
-    let s = new_state()
-    begin_add(mut s)
-    for c in "abc".chars() { push_char(mut s, c) }
-    move_form_caret(mut s, -1)
-    assert field_with_caret(s) == "ab\u{2595}c"
-    let p = new_state()
-    ask_project(mut p)
-    for c in "ab".chars() { push_project_char(mut p, c) }
-    move_project_caret(mut p, -1)
-    assert project_input_with_caret(p) == "a\u{2595}b"
+    for c in "abc".chars() { press_project(mut s, c) }
+    assert s.project_input.text() == "abc"
+    press_project(mut s, terminal.KEY_LEFT)
+    press_project(mut s, 'x')
+    assert s.project_input.text() == "abxc"
+    press_project(mut s, terminal.KEY_BACKSPACE) // removes the 'x' before the caret
+    assert s.project_input.text() == "abc"
+    assert s.project_input.caret() == 2
 }

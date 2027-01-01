@@ -26,19 +26,21 @@ pub enum Mode {
     AskProject,
 }
 
-/// The modal form dialog: raw text per field, the focused field, and what is
+/// Single-line text input seeded with `text`; caret lands at the end.
+priv fn text_input(move text: str) -> tui.TextInputState {
+    tui.TextInputState.single_line().with_text(text)
+}
+
+/// The modal form dialog: one text input per field, the focused field, and what is
 /// being edited. `target` is `.None` when adding a new item.
 pub struct Form {
-    pub name: str,
-    pub cost: str,
-    pub quantity: str,
-    pub supplier: str,
-    pub comments: str,
+    pub name: tui.TextInputState,
+    pub cost: tui.TextInputState,
+    pub quantity: tui.TextInputState,
+    pub supplier: tui.TextInputState,
+    pub comments: tui.TextInputState,
     /// Focused field: 0 name, 1 cost, 2 quantity, 3 supplier, 4 comments. Tab cycles.
     pub focus: u64,
-    /// Text caret (byte offset) per field, same indexing as `focus`. Always on a
-    /// UTF-8 char boundary; ←/→ move it, typing inserts here, backspace erases before it.
-    pub carets: Vec<u64>,
     /// `.None` = adding a new item; `.Some(i)` = editing item `i`.
     pub target: Option<u64>,
     /// Mode to restore when the form closes (commit or cancel).
@@ -53,20 +55,18 @@ pub struct State {
     pub mode: Mode,
     /// The modal form dialog state (only meaningful while `mode` is `.Form`).
     pub form: Form,
-    /// Raw text of the project-name dialog (only meaningful while `mode` is `.AskProject`).
-    pub project_input: str,
-    /// Text caret (byte offset) of the project-name input, on a char boundary.
-    pub project_caret: u64,
+    /// Text input of the project-name dialog (only meaningful while `mode` is `.AskProject`).
+    pub project_input: tui.TextInputState,
     /// One-line message for the status bar ("" when idle).
     pub status: str,
 }
 
 pub fn new_state() -> State {
-    State { items: [], project_name: "", selected: 0, mode: .Browse, form: empty_form(.Browse), project_input: "", project_caret: 0, status: "" }
+    State { items: [], project_name: "", selected: 0, mode: .Browse, form: empty_form(.Browse), project_input: tui.TextInputState.single_line(), status: "" }
 }
 
 priv fn empty_form(return_to: Mode) -> Form {
-    Form { name: "", cost: "", quantity: "", supplier: "", comments: "", focus: 0, carets: [0, 0, 0, 0, 0], target: .None, return_to }
+    Form { name: text_input(""), cost: text_input(""), quantity: text_input(""), supplier: text_input(""), comments: text_input(""), focus: 0, target: .None, return_to }
 }
 
 /// Build a state from loaded items, clamping the selection.
@@ -106,14 +106,16 @@ pub fn bump_qty(mut s: State, delta: i64) {
 /// supplier and comments stay empty because they are optional.
 pub fn begin_add(mut s: State) {
     let return_to = s.mode
-    let name = ""
-    let cost = "0.00"
-    let quantity = "1"
-    let supplier = ""
-    let comments = ""
-    // Carets start at the end of each field's (possibly prefilled) text.
-    let carets: Vec<u64> = [name.len(), cost.len(), quantity.len(), supplier.len(), comments.len()]
-    s.form = Form { name, cost, quantity, supplier, comments, focus: 0, carets, target: .None, return_to }
+    s.form = Form {
+        name: text_input(""),
+        cost: text_input("0.00"),
+        quantity: text_input("1"),
+        supplier: text_input(""),
+        comments: text_input(""),
+        focus: 0,
+        target: .None,
+        return_to,
+    }
     s.mode = .Form
     s.status = ""
 }
@@ -123,21 +125,13 @@ pub fn begin_edit(mut s: State, f: Field) {
     if s.items.len() == 0 { return }
     let it = s.items[s.selected]
     let return_to = s.mode
-    let name = it.name.clone()
-    let cost = fmt_money(it.cost)
-    let quantity = std.text.show(it.quantity)
-    let supplier = it.supplier.clone()
-    let comments = it.comments.clone()
-    // Carets start at the end of each field's prefilled text.
-    let carets: Vec<u64> = [name.len(), cost.len(), quantity.len(), supplier.len(), comments.len()]
     s.form = Form {
-        name,
-        cost,
-        quantity,
-        supplier,
-        comments,
+        name: text_input(it.name.clone()),
+        cost: text_input(fmt_money(it.cost)),
+        quantity: text_input(std.text.show(it.quantity)),
+        supplier: text_input(it.supplier.clone()),
+        comments: text_input(it.comments.clone()),
         focus: field_index(f),
-        carets,
         target: .Some(s.selected),
         return_to,
     }
@@ -179,37 +173,31 @@ pub fn cancel(mut s: State) {
 /// Open the project-name dialog (startup without a pbom.toml file).
 pub fn ask_project(mut s: State) {
     s.mode = .AskProject
-    s.project_input = ""
-    s.project_caret = 0
+    s.project_input = tui.TextInputState.single_line()
     s.status = ""
 }
 
-/// Insert one Unicode scalar at the project-name caret.
-pub fn push_project_char(mut s: State, c: u32) {
-    if !(s.mode is .AskProject) { return }
-    let (t, caret) = insert_scalar(s.project_input, s.project_caret, c)
-    s.project_input = t
-    s.project_caret = caret
+/// Forward one key event to the project-name input.
+pub fn project_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
+    if !(s.mode is .AskProject) { return tui.InputAction.None }
+    s.project_input.handle_key(key)
 }
 
-/// Remove the character before the project-name caret (UTF-8 aware).
-pub fn pop_project_char(mut s: State) {
-    if !(s.mode is .AskProject) { return }
-    let (t, caret) = erase_before(s.project_input, s.project_caret)
-    s.project_input = t
-    s.project_caret = caret
-}
-
-/// Move the project-name caret by one character (delta -1 left, +1 right).
-pub fn move_project_caret(mut s: State, delta: i64) {
-    if !(s.mode is .AskProject) { return }
-    s.project_caret = step_caret(s.project_input, s.project_caret, delta)
+/// Forward one key event to the focused form field's text input.
+pub fn form_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
+    if !(s.mode is .Form) { return tui.InputAction.None }
+    let f = s.form.focus
+    if f == 0 { return s.form.name.handle_key(key) }
+    if f == 1 { return s.form.cost.handle_key(key) }
+    if f == 2 { return s.form.quantity.handle_key(key) }
+    if f == 3 { return s.form.supplier.handle_key(key) }
+    s.form.comments.handle_key(key)
 }
 
 /// Commit the project name. Rejects empty input; on success closes the dialog.
 pub fn commit_project(mut s: State) -> bool {
     if !(s.mode is .AskProject) { return false }
-    let name = s.project_input.trim()
+    let name = s.project_input.text().trim()
     if name.len() == 0 {
         s.status = "project name must not be empty"
         return false
@@ -220,183 +208,29 @@ pub fn commit_project(mut s: State) -> bool {
     true
 }
 
-/// Insert one Unicode scalar at the caret of the focused form field.
-pub fn push_char(mut s: State, c: u32) {
-    if !(s.mode is .Form) { return }
-    match s.form.focus {
-        0 => {
-            let (t, caret) = insert_scalar(s.form.name, s.form.carets[0], c)
-            s.form.name = t
-            s.form.carets[0] = caret
-        },
-        1 => {
-            let (t, caret) = insert_scalar(s.form.cost, s.form.carets[1], c)
-            s.form.cost = t
-            s.form.carets[1] = caret
-        },
-        2 => {
-            let (t, caret) = insert_scalar(s.form.quantity, s.form.carets[2], c)
-            s.form.quantity = t
-            s.form.carets[2] = caret
-        },
-        3 => {
-            let (t, caret) = insert_scalar(s.form.supplier, s.form.carets[3], c)
-            s.form.supplier = t
-            s.form.carets[3] = caret
-        },
-        _ => {
-            let (t, caret) = insert_scalar(s.form.comments, s.form.carets[4], c)
-            s.form.comments = t
-            s.form.carets[4] = caret
-        },
-    }
-}
-
-/// Remove the character before the caret of the focused form field (UTF-8 aware).
-pub fn pop_char(mut s: State) {
-    if !(s.mode is .Form) { return }
-    match s.form.focus {
-        0 => {
-            let (t, caret) = erase_before(s.form.name, s.form.carets[0])
-            s.form.name = t
-            s.form.carets[0] = caret
-        },
-        1 => {
-            let (t, caret) = erase_before(s.form.cost, s.form.carets[1])
-            s.form.cost = t
-            s.form.carets[1] = caret
-        },
-        2 => {
-            let (t, caret) = erase_before(s.form.quantity, s.form.carets[2])
-            s.form.quantity = t
-            s.form.carets[2] = caret
-        },
-        3 => {
-            let (t, caret) = erase_before(s.form.supplier, s.form.carets[3])
-            s.form.supplier = t
-            s.form.carets[3] = caret
-        },
-        _ => {
-            let (t, caret) = erase_before(s.form.comments, s.form.carets[4])
-            s.form.comments = t
-            s.form.carets[4] = caret
-        },
-    }
-}
-
-/// Move the caret of the focused form field by one character (-1 left, +1 right).
-pub fn move_form_caret(mut s: State, delta: i64) {
-    if !(s.mode is .Form) { return }
-    match s.form.focus {
-        0 => s.form.carets[0] = step_caret(s.form.name, s.form.carets[0], delta),
-        1 => s.form.carets[1] = step_caret(s.form.cost, s.form.carets[1], delta),
-        2 => s.form.carets[2] = step_caret(s.form.quantity, s.form.carets[2], delta),
-        3 => s.form.carets[3] = step_caret(s.form.supplier, s.form.carets[3], delta),
-        _ => s.form.carets[4] = step_caret(s.form.comments, s.form.carets[4], delta),
-    }
-}
-
-/// Caret offset after stepping `delta` characters left (delta < 0) or right in
-/// `text`. Clamped to the string; always lands on a char boundary.
-priv fn step_caret(text: str, caret: u64, delta: i64) -> u64 {
-    let c = caret
-    if delta < 0 {
-        let n = (-delta).to_u64()
-        let i = 0u64
-        while i < n && c > 0 {
-            let prev = text.floor_char_boundary(c - 1u64)
-            let d = std.text.decode_char(text, prev)
-            c = c - d.len
-            i += 1
-        }
-        return c
-    }
-    let n = delta.to_u64()
-    let i = 0u64
-    while i < n && c < text.len() {
-        let d = std.text.decode_char(text, c)
-        c = c + d.len
-        i += 1
-    }
-    return c
-}
-
-/// Insert scalar `c` at byte offset `at` (a char boundary) of `text`.
-/// Returns the new text and the caret offset just past the inserted scalar.
-priv fn insert_scalar(text: str, at: u64, c: u32) -> (str, u64) {
-    let b = std.text.Builder.new()
-    b.push_str_range(text, 0, at)
-    b.push_scalar(c)
-    let caret = b.len()
-    b.push_str_range(text, at, text.len() - at)
-    (b.finish(), caret)
-}
-
-/// Remove the whole character before `caret`; returns the new text and caret.
-priv fn erase_before(text: str, caret: u64) -> (str, u64) {
-    if caret == 0 { return (text.clone(), 0) }
-    let prev = text.floor_char_boundary(caret - 1u64)
-    let d = std.text.decode_char(text, prev)
-    let start = caret - d.len
-    let b = std.text.Builder.new()
-    b.push_str_range(text, 0, start)
-    b.push_str_range(text, caret, text.len() - caret)
-    (b.finish(), start)
-}
-
-/// The focused field's value with the caret marker (▕) spliced in at its caret.
-pub fn field_with_caret(s: State) -> str {
-    if !(s.mode is .Form) { return "" }
-    let i = s.form.focus
-    let text = match i {
-        0 => s.form.name.clone(),
-        1 => s.form.cost.clone(),
-        2 => s.form.quantity.clone(),
-        3 => s.form.supplier.clone(),
-        _ => s.form.comments.clone(),
-    }
-    let at = s.form.carets[i]
-    let b = std.text.Builder.new()
-    b.push_str_range(text, 0, at)
-    b.push_scalar('\u{2595}')
-    b.push_str_range(text, at, text.len() - at)
-    b.finish()
-}
-
-/// The project-name input with the caret marker (▕) spliced in at its caret.
-pub fn project_input_with_caret(s: State) -> str {
-    let text = s.project_input
-    let at = s.project_caret
-    let b = std.text.Builder.new()
-    b.push_str_range(text, 0, at)
-    b.push_scalar('\u{2595}')
-    b.push_str_range(text, at, text.len() - at)
-    b.finish()
-}
-
 /// Validate every form field and apply the item. On success closes the form.
 /// On failure focuses the first invalid field and reports it in `status`.
 pub fn commit(mut s: State) -> bool {
     if !(s.mode is .Form) { return false }
-    if !valid_name(s.form.name) {
+    if !valid_name(s.form.name.text()) {
         s.form.focus = 0
         s.status = "name must not be empty"
         return false
     }
-    let .Some(cost) = parse_cost(s.form.cost) else {
+    let .Some(cost) = parse_cost(s.form.cost.text()) else {
         s.form.focus = 1
         s.status = "cost must be a number >= 0"
         return false
     }
-    let .Some(qty) = parse_qty(s.form.quantity) else {
+    let .Some(qty) = parse_qty(s.form.quantity.text()) else {
         s.form.focus = 2
         s.status = "quantity must be a whole number >= 0"
         return false
     }
     // Supplier and comments are optional: any value, including empty, commits.
-    let name = s.form.name.trim().clone()
-    let supplier = s.form.supplier.trim().clone()
-    let comments = s.form.comments.trim().clone()
+    let name = s.form.name.text().trim().clone()
+    let supplier = s.form.supplier.text().trim().clone()
+    let comments = s.form.comments.text().trim().clone()
     match s.form.target {
         .None => {
             let item = Item { name: name.clone(), cost, quantity: qty, supplier: supplier.clone(), comments: comments.clone() }
@@ -447,6 +281,18 @@ pub fn field_index(f: Field) -> u64 {
         .Quantity => 2,
         .Supplier => 3,
         .Comments => 4,
+    }
+}
+
+/// Inverse of [field_index]: the field at focus index `i`; beyond the last
+/// index the comments field is returned.
+pub fn field_at(i: u64) -> Field {
+    match i {
+        0u64 => .Name,
+        1u64 => .Cost,
+        2u64 => .Quantity,
+        3u64 => .Supplier,
+        _ => .Comments,
     }
 }
 

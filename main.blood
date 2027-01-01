@@ -13,7 +13,7 @@ pub fn main() -> u8 {
         let s = startup_state()
         let status = tui.run(
             mut rt, mut s, config, wake, inbox,
-            { mut st, mut v => draw(st, mut v) },
+            { mut st, mut v => draw(mut st, mut v) },
             { mut st, move msg => dispatch(mut st, msg) },
             { mut st, ev, _ => handle_event(mut st, ev) },
         )

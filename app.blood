@@ -25,12 +25,6 @@ pub enum Msg {
     Commit,
     /// Esc (or n in the confirmation): abandon the current mode.
     Cancel,
-    /// A printable Unicode scalar typed while a form or the project dialog is open.
-    TypeChar(u32),
-    Backspace,
-    /// ←/→: move the text caret inside the focused input by one character.
-    CaretLeft,
-    CaretRight,
     Save,
     Load,
     Quit,
@@ -40,6 +34,10 @@ pub enum Msg {
 ///
 /// `code` is what the key types (a Unicode scalar, so shift+s types 'S'), or a
 /// `KEY_*` functional code; key-release events are ignored.
+///
+/// Text editing inside the form and project dialogs does not flow through `Msg`:
+/// `handle_event` forwards those keys straight to the `tui.TextInputState` of the
+/// focused input (see `form_event` / `project_event`).
 pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
     let .Key { code, mods, kind, .. } = ev else { return .None }
     if kind == terminal.KEY_RELEASE { return .None }
@@ -57,6 +55,8 @@ pub fn key_to_msg(s: State, ev: terminal.Event) -> Option<Msg> {
     }
 }
 
+/// Form-level keys only: field cycling and commit/cancel. Everything else is a
+/// text-editing key forwarded to the focused `TextInputState` by `form_event`.
 priv fn form_key(code: u32, mods: u8) -> Option<Msg> {
     if code == terminal.KEY_TAB {
         return .Some(if (mods & terminal.MOD_SHIFT) != 0 { .TabBack } else { .Tab })
@@ -66,12 +66,6 @@ priv fn form_key(code: u32, mods: u8) -> Option<Msg> {
     if code == terminal.KEY_UP { return .Some(.TabBack) }
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
-    if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
-    // Left/Right move the text caret inside the focused field.
-    if code == terminal.KEY_LEFT { return .Some(.CaretLeft) }
-    if code == terminal.KEY_RIGHT { return .Some(.CaretRight) }
-    // Printable text; functional keys live in the kitty private-use block (>= 57348).
-    if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
     .None
 }
 
@@ -81,14 +75,11 @@ priv fn confirm_key(code: u32) -> Option<Msg> {
     .Some(.Cancel)
 }
 
-/// Keys in the project-name dialog: text, backspace, enter commits, esc cancels.
+/// Keys in the project-name dialog that become messages: enter commits, esc cancels.
+/// Text editing is forwarded to the input's `TextInputState` by `project_event`.
 priv fn ask_project_key(code: u32) -> Option<Msg> {
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
-    if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
-    if code == terminal.KEY_LEFT { return .Some(.CaretLeft) }
-    if code == terminal.KEY_RIGHT { return .Some(.CaretRight) }
-    if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
     .None
 }
 
@@ -111,9 +102,57 @@ priv fn browse_key(code: u32) -> Option<Msg> {
 }
 
 /// One UI event: decode it, apply the message, and decide the runtime action.
+/// The form and project dialogs intercept structural keys and forward everything
+/// else to the native `tui.TextInputState` of the focused input.
 pub fn handle_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+    match s.mode {
+        .Form => return form_event(mut s, ev),
+        .AskProject => return project_event(mut s, ev),
+        _ => {}
+    }
     let .Some(msg) = key_to_msg(s, ev) else { return tui.Action.None }
     dispatch(mut s, msg)
+}
+
+/// Ctrl-C quits from anywhere; other ctrl chords belong to the text input
+/// (emacs-style editing: Ctrl+A/E/K/U/W/Y/Z).
+priv fn dialog_ctrl_c(code: u32, mods: u8) -> bool {
+    (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 'C')
+}
+
+/// Keys in the form dialog: Tab/Shift+Tab/↑/↓ cycle fields, Enter commits, Esc
+/// cancels; everything else edits the focused field's text at its caret.
+pub fn form_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+    let .Key { code, mods, kind, .. } = ev else { return tui.Action.None }
+    if kind == terminal.KEY_RELEASE { return tui.Action.None }
+    if dialog_ctrl_c(code, mods) { return dispatch(mut s, .Quit) }
+    match form_key(code, mods) {
+        .Some(msg) => return dispatch(mut s, msg),
+        .None => {}
+    }
+    // The value stays one logical string: newlines are never typed; long
+    // values scroll horizontally inside their input box instead.
+    if code == 10 || (code == 'j' && (mods & terminal.MOD_CTRL) != 0) { return tui.Action.None }
+    // Every forwarded key redraws: caret-only keys (arrows, Home/End) leave the
+    // text unchanged but move the cursor, and `TextInputState.handle_key`
+    // reports that as `.None`. Frames with no visual change encode to zero
+    // bytes, so redrawing on ignored keys is free on the wire.
+    let _ = form_edit_key(mut s, tui.KeyEvent { code, mods, kind })
+    tui.Action.Redraw
+}
+
+/// Keys in the project-name dialog: Enter commits, Esc cancels; everything else
+/// edits the input's text at its caret.
+pub fn project_event(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
+    let .Key { code, mods, kind, .. } = ev else { return tui.Action.None }
+    if kind == terminal.KEY_RELEASE { return tui.Action.None }
+    if dialog_ctrl_c(code, mods) { return dispatch(mut s, .Quit) }
+    if code == terminal.KEY_ENTER { return dispatch(mut s, .Commit) }
+    if code == terminal.KEY_ESCAPE { return dispatch(mut s, .Cancel) }
+    // As in `form_event`: caret-only keys report `.None` but still move the
+    // cursor, so every forwarded key redraws.
+    let _ = project_edit_key(mut s, tui.KeyEvent { code, mods, kind })
+    tui.Action.Redraw
 }
 
 /// Apply one message and map the result to a runtime action (Quit ends the run).
@@ -141,18 +180,6 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
             if s.mode is .AskProject { let _ = commit_project(mut s) } else { let _ = commit(mut s) }
         }
         .Cancel => cancel(mut s),
-        .TypeChar(c) => {
-            if s.mode is .AskProject { push_project_char(mut s, c) } else { push_char(mut s, c) }
-        }
-        .Backspace => {
-            if s.mode is .AskProject { pop_project_char(mut s) } else { pop_char(mut s) }
-        }
-        .CaretLeft => {
-            if s.mode is .AskProject { move_project_caret(mut s, -1) } else { move_form_caret(mut s, -1) }
-        }
-        .CaretRight => {
-            if s.mode is .AskProject { move_project_caret(mut s, 1) } else { move_form_caret(mut s, 1) }
-        }
         .Save => do_save(mut s),
         .Load => do_load(mut s),
         .Quit => {}

@@ -15,8 +15,9 @@ priv fn table_cols() -> Vec<tui.kit.TableCol> {
     cols
 }
 
-/// Draw the whole screen from the state.
-pub fn draw(s: State, mut v: tui.View<Msg>) {
+/// Draw the whole screen from the state. `s` is mutable so the input widgets can
+/// keep their scroll/caret-sync state across frames (the engine paints after draw).
+pub fn draw(mut s: State, mut v: tui.View<Msg>) {
     v.col(tui.Box { padding: .all(1), gap: 1 }) { mut v =>
         draw_header(s, mut v)
         draw_table(s, mut v)
@@ -24,10 +25,10 @@ pub fn draw(s: State, mut v: tui.View<Msg>) {
         draw_hints(s, mut v)
     }
     if s.mode is .Form {
-        draw_form_dialog(s, mut v)
+        draw_form_dialog(mut s, mut v)
     }
     if s.mode is .AskProject {
-        draw_project_dialog(s, mut v)
+        draw_project_dialog(mut s, mut v)
     }
 }
 
@@ -116,13 +117,17 @@ priv fn prompt_parts(s: State, th: tui.Theme) -> (str, ui.tokens.PackedColor, u1
 
 /// The startup project-name dialog: one input row, the validation message, and
 /// a hint line. Shown when pbom.toml was missing at startup.
-priv fn draw_project_dialog(s: State, mut v: tui.View<Msg>) {
+priv fn draw_project_dialog(mut s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
     let overlay = tui.Overlay { width: .fixed(56), height: .Hug, backdrop: true, backdrop_alpha: 96 }
     tui.kit.modal(mut v, "project", "new project — name it", overlay) { mut v =>
         v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
             v.text("project name", foreground: th.accent.foreground, attributes: th.accent.attributes)
-            v.text(project_input_with_caret(s), foreground: th.accent.foreground, attributes: th.accent.attributes)
+            // Engine focus follows the input so the terminal cursor paints in it.
+            v.focused = v.child_id("project-input")
+            // Keep the caret visible when a long name overflows the box.
+            s.project_input.sync_scroll_with(project_input_width(v), 1u16, v.width_method)
+            tui.text_input_themed(mut v, "project-input", mut s.project_input, "", tui.TextInputOptions { foreground: th.accent.foreground })
         }
         if s.status.len() > 0 {
             v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
@@ -137,21 +142,26 @@ priv fn draw_project_dialog(s: State, mut v: tui.View<Msg>) {
     }
 }
 
-/// The modal form dialog: one row per field (focused field highlighted with a
-/// block cursor), the current validation message, and a hint line.
-priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
+/// The modal form dialog: one row per field (the native input widget draws a real
+/// cell cursor), the current validation message, and a hint line.
+priv fn draw_form_dialog(mut s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
     let title = match s.form.target {
         .None => "new item",
         .Some(_) => "edit item",
     }
     let overlay = tui.Overlay { width: .fixed(56), height: .Hug, backdrop: true, backdrop_alpha: 96 }
+    let input_w = field_input_width(v)
     tui.kit.modal(mut v, "form", title, overlay) { mut v =>
-        draw_form_field(s, mut v, .Name, s.form.name.clone())
-        draw_form_field(s, mut v, .Cost, s.form.cost.clone())
-        draw_form_field(s, mut v, .Quantity, s.form.quantity.clone())
-        draw_form_field(s, mut v, .Supplier, s.form.supplier.clone())
-        draw_form_field(s, mut v, .Comments, s.form.comments.clone())
+        // Engine focus follows pbom's field focus: paint_input emits the terminal
+        // cursor only for FOCUS_ACTIVE nodes, and the runtime's auto-focus would
+        // otherwise stay pinned to the first input of the frame.
+        v.focused = v.child_id(form_input_key(field_at(s.form.focus)))
+        draw_form_field(mut s, mut v, .Name, input_w)
+        draw_form_field(mut s, mut v, .Cost, input_w)
+        draw_form_field(mut s, mut v, .Quantity, input_w)
+        draw_form_field(mut s, mut v, .Supplier, input_w)
+        draw_form_field(mut s, mut v, .Comments, input_w)
         if s.status.len() > 0 {
             v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
                 v.text(s.status.clone(), foreground: th.danger.foreground, attributes: th.danger.attributes)
@@ -167,28 +177,66 @@ priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
     }
 }
 
-priv fn draw_form_field(s: State, mut v: tui.View<Msg>, f: Field, value: str) {
+/// The input widget key of a form field; doubles as the engine focus target.
+priv fn form_input_key(f: Field) -> str {
+    match f {
+        .Name => "f-name",
+        .Cost => "f-cost",
+        .Quantity => "f-quantity",
+        .Supplier => "f-supplier",
+        .Comments => "f-comments",
+    }
+}
+
+/// One form field: padded label plus the native input widget for that field's
+/// `TextInputState`. The focused field gets accent colors. Long values scroll
+/// horizontally to keep the caret visible (comments included).
+priv fn draw_form_field(mut s: State, mut v: tui.View<Msg>, f: Field, input_w: u16) {
     let th = v.theme()
     let active = s.form.focus == field_index(f)
     let lab_fg = if active { th.accent.foreground } else { th.quiet.foreground }
     let lab_attrs = if active { th.accent.attributes } else { th.quiet.attributes }
     let val_fg = if active { th.accent.foreground } else { th.text.foreground }
-    let val_attrs = if active { th.accent.attributes } else { th.text.attributes }
-    // The focused field shows its caret (▕) at the caret offset, not just at the end.
-    let shown = if active { field_with_caret(s) } else { value }
-    if f is .Comments {
-        // Comments can run long: soft-wrap the value over extra lines so every
-        // character stays visible while typing (the modal hugs its content).
-        v.row(tui.Box { width: .Fill, height: .Hug, gap: 2 }) { mut v =>
-            v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
-            v.text(shown, width: .Fill, wrap: true, foreground: val_fg, attributes: val_attrs)
-        }
-    } else {
-        v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
-            v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
-            v.text(shown, foreground: val_fg, attributes: val_attrs)
+    let opts = tui.TextInputOptions { foreground: val_fg }
+    let key = form_input_key(f)
+    v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+        v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
+        // Keep the caret visible when a long value overflows the box.
+        if f is .Name {
+            s.form.name.sync_scroll_with(input_w, 1u16, v.width_method)
+            tui.text_input_themed(mut v, key, mut s.form.name, "", opts)
+        } else if f is .Cost {
+            s.form.cost.sync_scroll_with(input_w, 1u16, v.width_method)
+            tui.text_input_themed(mut v, key, mut s.form.cost, "", opts)
+        } else if f is .Quantity {
+            s.form.quantity.sync_scroll_with(input_w, 1u16, v.width_method)
+            tui.text_input_themed(mut v, key, mut s.form.quantity, "", opts)
+        } else if f is .Supplier {
+            s.form.supplier.sync_scroll_with(input_w, 1u16, v.width_method)
+            tui.text_input_themed(mut v, key, mut s.form.supplier, "", opts)
+        } else {
+            s.form.comments.sync_scroll_with(input_w, 1u16, v.width_method)
+            tui.text_input_themed(mut v, key, mut s.form.comments, "", opts)
         }
     }
+}
+
+/// Modal inner width: fixed 56 (clamped to the terminal) minus border and padding.
+priv fn modal_inner_width(v: tui.View<Msg>) -> u16 {
+    let w = if v.cols < 56u16 { v.cols } else { 56u16 }
+    if w > 4u16 { w - 4u16 } else { 4u16 }
+}
+
+/// Input box width on a form field row: modal inner minus padded label (8) and gap (2).
+priv fn field_input_width(v: tui.View<Msg>) -> u16 {
+    let inner = modal_inner_width(v)
+    if inner > 10u16 { inner - 10u16 } else { 1u16 }
+}
+
+/// Input box width on the project dialog row: modal inner minus label (12) and gap (2).
+priv fn project_input_width(v: tui.View<Msg>) -> u16 {
+    let inner = modal_inner_width(v)
+    if inner > 14u16 { inner - 14u16 } else { 1u16 }
 }
 
 /// Right-pad a field label to the widest one ("quantity") so values align.

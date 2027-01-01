@@ -13,6 +13,21 @@ priv fn release(code: u32) -> terminal.Event {
     terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_RELEASE }
 }
 
+/// Feed one key event through the full handle_event path (discarding the action).
+priv fn tap(mut s: State, ev: terminal.Event) needs { std.sys.Fs } {
+    let _ = handle_event(mut s, ev)
+}
+
+/// Type `text` through handle_event, like a user would.
+priv fn tap_text(mut s: State, text: str) needs { std.sys.Fs } {
+    let i = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        tap(mut s, key(d.c))
+        i += d.len
+    }
+}
+
 priv fn typed(s: str) -> State {
     let items: Vec<Item> = [
         Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme", comments: "" },
@@ -59,28 +74,66 @@ test "key release events are ignored" {
     assert key_to_msg(s, release(terminal.KEY_ENTER)) is .None
 }
 
-test "form mode types text and cycles fields with tab and arrows" {
+test "form mode maps structural keys; text keys go to the input instead" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
-        // In the form dialog, letters are text — not shortcuts.
-        assert key_to_msg(s, key('a')) is .Some(.TypeChar('a'))
-        assert key_to_msg(s, key('S')) is .Some(.TypeChar('S'))
+        // Text/editing keys no longer become messages — handle_event forwards them
+        // to the focused TextInputState (see the next test).
+        assert key_to_msg(s, key('a')) is .None
+        assert key_to_msg(s, key('S')) is .None
+        assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .None
+        assert key_to_msg(s, key(terminal.KEY_LEFT)) is .None
+        assert key_to_msg(s, key(terminal.KEY_RIGHT)) is .None
+        // Structural keys still become messages.
         assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
         assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
-        assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
-        // Left/Right move the text caret inside the focused field.
-        assert key_to_msg(s, key(terminal.KEY_LEFT)) is .Some(.CaretLeft)
-        assert key_to_msg(s, key(terminal.KEY_RIGHT)) is .Some(.CaretRight)
-        // Tab, Shift+Tab, and the up/down arrows cycle the focused field.
         assert key_to_msg(s, key(terminal.KEY_TAB)) is .Some(.Tab)
         assert key_to_msg(s, key_mods(terminal.KEY_TAB, terminal.MOD_SHIFT)) is .Some(.TabBack)
         assert key_to_msg(s, key(terminal.KEY_DOWN)) is .Some(.Tab)
         assert key_to_msg(s, key(terminal.KEY_UP)) is .Some(.TabBack)
-        // Functional keys from the kitty private-use block are not text
-        // (57364 = F1; up/down are mapped above, everything else stays ignored).
+        // Functional keys from the kitty private-use block are ignored.
         assert key_to_msg(s, key(57364)) is .None
         assert key_to_msg(s, key(0x08)) is .None
+        // But through handle_event they do type into the focused field.
+        tap(mut s, key('a'))
+        tap(mut s, key('S'))
+        assert s.form.name.text() == "aS"
+    }
+}
+
+test "handle_event types text, moves the caret, and backspaces in the form" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        tap_text(mut s, "abc")
+        assert s.form.name.text() == "abc"
+        tap(mut s, key(terminal.KEY_LEFT))
+        tap(mut s, key(terminal.KEY_LEFT))
+        tap(mut s, key('x'))
+        assert s.form.name.text() == "axbc"
+        tap(mut s, key(terminal.KEY_BACKSPACE)) // caret sits just past the 'x'
+        assert s.form.name.text() == "abc"
+        tap(mut s, key(terminal.KEY_RIGHT))
+        assert s.form.name.caret() == 2
+        // Ctrl+C still quits from inside the dialog.
+        assert handle_event(mut s, key_mods('c', terminal.MOD_CTRL)) is tui.Action.Quit
+    }
+}
+
+test "emacs chords reach the native input in the form" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        tap_text(mut s, "abc")
+        // Ctrl+A jumps to the start of the line; typing lands there.
+        tap(mut s, key_mods('a', terminal.MOD_CTRL))
+        assert s.form.name.caret() == 0
+        tap(mut s, key('x'))
+        assert s.form.name.text() == "xabc"
+        // Ctrl+K kills to the end of the line.
+        tap(mut s, key_mods('k', terminal.MOD_CTRL))
+        assert s.form.name.text() == "x"
     }
 }
 
@@ -107,7 +160,7 @@ test "C opens the dialog focused on comments and commit updates them" {
         apply(mut s, .EditField(.Comments))
         assert (s.mode is .Form)
         assert s.form.focus == 4
-        for c in "oil threads".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "oil threads")
         apply(mut s, .Commit)
         assert s.items[1].comments == "oil threads"
         assert s.mode is .Browse
@@ -119,21 +172,21 @@ test "add form dialog fills fields via tab and appends the item" {
         let s = typed("")
         apply(mut s, .BeginAdd)
         assert s.mode is .Form
-        for c in "Washer".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "Washer")
         apply(mut s, .Tab)
         assert s.form.focus == 1
-        while s.form.cost.len() > 0 { apply(mut s, .Backspace) } // clear the "0.00" prefill
-        for c in "2.5".chars() { apply(mut s, .TypeChar(c)) }
+        s.form.cost.set_text("") // clear the "0.00" prefill
+        tap_text(mut s, "2.5")
         apply(mut s, .Tab)
         apply(mut s, .TabBack) // back to cost, then forward again
         assert s.form.focus == 1
         apply(mut s, .Tab)
-        while s.form.quantity.len() > 0 { apply(mut s, .Backspace) } // clear the "1" prefill
-        for c in "7".chars() { apply(mut s, .TypeChar(c)) }
+        s.form.quantity.set_text("") // clear the "1" prefill
+        tap_text(mut s, "7")
         apply(mut s, .Tab)
-        for c in "Usco".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "Usco")
         apply(mut s, .Tab)
-        for c in "hex head".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "hex head")
         apply(mut s, .Commit)
         assert s.items.len() == 3
         let last = s.items[2]
@@ -151,7 +204,7 @@ test "typing just a name adds the item with default values" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
-        for c in "Screw".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "Screw")
         apply(mut s, .Commit) // cost/quantity prefilled, supplier/comments optional
         assert s.items.len() == 3
         let last = s.items[2]
@@ -168,10 +221,10 @@ test "add form rejects bad cost, focuses it, and stays open" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
-        for c in "Bolt".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, "Bolt")
         apply(mut s, .Tab)
-        while s.form.cost.len() > 0 { apply(mut s, .Backspace) } // clear the "0.00" prefill
-        for c in "-3".chars() { apply(mut s, .TypeChar(c)) }
+        s.form.cost.set_text("") // clear the "0.00" prefill
+        tap_text(mut s, "-3")
         apply(mut s, .Commit)
         assert s.mode is .Form
         assert s.form.focus == 1
@@ -190,10 +243,10 @@ test "field edit dialog rewrites the selected item" {
         apply(mut s, .EditField(.Cost))
         assert s.mode is .Form
         assert s.form.focus == 1
-        assert s.form.cost == "0.25"
+        assert s.form.cost.text() == "0.25"
         // select-all replacement: clear then type
-        while s.form.cost.len() > 0 { apply(mut s, .Backspace) }
-        for c in "1.75".chars() { apply(mut s, .TypeChar(c)) }
+        s.form.cost.set_text("")
+        tap_text(mut s, "1.75")
         apply(mut s, .Commit)
         assert s.items[1].cost == 1.75
         assert s.mode is .Browse
@@ -204,7 +257,7 @@ test "edit with an empty name keeps the old value and warns" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .EditField(.Name))
-        while s.form.name.len() > 0 { apply(mut s, .Backspace) }
+        s.form.name.set_text("")
         apply(mut s, .Commit)
         assert s.mode is .Form
         assert s.form.focus == 0
@@ -221,10 +274,10 @@ test "enter in browse opens the edit dialog for the cursor row" {
         assert s.mode is .Form
         assert s.form.focus == 0 // starts on name, like the add dialog
         assert s.form.target is .Some(1)
-        assert s.form.name == "Nut"
-        assert s.form.cost == "0.25"
-        assert s.form.quantity == "40"
-        assert s.form.supplier == "Acme"
+        assert s.form.name.text() == "Nut"
+        assert s.form.cost.text() == "0.25"
+        assert s.form.quantity.text() == "40"
+        assert s.form.supplier.text() == "Acme"
         apply(mut s, .Commit) // unchanged values still validate and save
         assert s.mode is .Browse
         assert s.status.contains("updated 'Nut'")
@@ -271,18 +324,21 @@ test "save keeps the project name and load restores it" {
     }
 }
 
-test "project dialog keys: text, backspace, enter commits, esc cancels" {
-    let s = new_state()
-    ask_project(mut s)
-    assert (s.mode is .AskProject)
-    // Browse shortcuts must not fire while the dialog is open.
-    assert key_to_msg(s, key('q')) is .Some(.TypeChar('q'))
-    assert key_to_msg(s, key('n')) is .Some(.TypeChar('n'))
-    assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
-    assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
-    assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
-    assert key_to_msg(s, key(terminal.KEY_LEFT)) is .Some(.CaretLeft)
-    assert key_to_msg(s, key(terminal.KEY_RIGHT)) is .Some(.CaretRight)
+test "project dialog keys: enter commits, esc cancels; text goes to the input" {
+    provide { std.sys.MemFs } {
+        let s = new_state()
+        ask_project(mut s)
+        assert (s.mode is .AskProject)
+        // Only structural keys become messages now.
+        assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
+        assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
+        assert key_to_msg(s, key('q')) is .None
+        assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .None
+        // Browse shortcuts must not fire while the dialog is open; letters type.
+        tap(mut s, key('q'))
+        tap(mut s, key('n'))
+        assert s.project_input.text() == "qn"
+    }
 }
 
 test "project name dialog validates and commits" {
@@ -292,7 +348,7 @@ test "project name dialog validates and commits" {
         apply(mut s, .Commit) // empty input: error, stays open
         assert (s.mode is .AskProject)
         assert s.status == "project name must not be empty"
-        for c in " Bridge ".chars() { apply(mut s, .TypeChar(c)) }
+        tap_text(mut s, " Bridge ")
         apply(mut s, .Commit)
         assert (s.mode is .Browse)
         assert s.project_name == "Bridge" // trimmed
@@ -303,35 +359,35 @@ test "project dialog backspace edits and esc skips" {
     provide { std.sys.MemFs } {
         let s = new_state()
         ask_project(mut s)
-        for c in "abc".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .Backspace)
-        assert s.project_input == "ab"
+        tap_text(mut s, "abc")
+        tap(mut s, key(terminal.KEY_BACKSPACE))
+        assert s.project_input.text() == "ab"
         apply(mut s, .Cancel)
         assert (s.mode is .Browse)
         assert s.project_name == ""
     }
 }
 
-test "caret messages move the text caret in form and project dialogs" {
+test "caret keys move the text caret in form and project dialogs" {
     provide { std.sys.MemFs } {
         let s = typed("")
         apply(mut s, .BeginAdd)
-        for c in "abc".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .CaretLeft)
-        apply(mut s, .CaretLeft)
-        apply(mut s, .TypeChar('x'))
-        assert s.form.name == "axbc"
-        apply(mut s, .Backspace) // caret sits just past the 'x': it gets removed
-        assert s.form.name == "abc"
-        apply(mut s, .CaretRight)
-        assert s.form.carets[0] == 2
+        tap_text(mut s, "abc")
+        tap(mut s, key(terminal.KEY_LEFT))
+        tap(mut s, key(terminal.KEY_LEFT))
+        tap(mut s, key('x'))
+        assert s.form.name.text() == "axbc"
+        tap(mut s, key(terminal.KEY_BACKSPACE)) // caret sits just past the 'x'
+        assert s.form.name.text() == "abc"
+        tap(mut s, key(terminal.KEY_RIGHT))
+        assert s.form.name.caret() == 2
         // The project dialog gets the same treatment.
         let p = new_state()
         ask_project(mut p)
-        for c in "ab".chars() { apply(mut p, .TypeChar(c)) }
-        apply(mut p, .CaretLeft)
-        apply(mut p, .TypeChar('z'))
-        assert p.project_input == "azb"
+        tap_text(mut p, "ab")
+        tap(mut p, key(terminal.KEY_LEFT))
+        tap(mut p, key('z'))
+        assert p.project_input.text() == "azb"
     }
 }
 
@@ -369,6 +425,30 @@ test "dispatch maps quit and redraw" {
         // handle_event ignores unknown keys
         assert handle_event(mut s, key('z')) is tui.Action.None
         assert handle_event(mut s, key('q')) is tui.Action.Quit
+    }
+}
+
+test "caret-only keys request a redraw so the cursor frame flushes" {
+    provide { std.sys.MemFs } {
+        let s = sample()
+        apply(mut s, .BeginAdd)
+        tap_text(mut s, "ab")
+        // Home/End/arrows move the caret without changing the text; the native
+        // input reports `.None` for those, but the frame must still redraw or
+        // the terminal keeps showing the cursor at the old position.
+        assert handle_event(mut s, key(terminal.KEY_HOME)) is tui.Action.Redraw
+        assert s.form.name.caret() == 0
+        assert handle_event(mut s, key(terminal.KEY_RIGHT)) is tui.Action.Redraw
+        assert handle_event(mut s, key(terminal.KEY_END)) is tui.Action.Redraw
+        assert s.form.name.caret() == 2
+        // Keys the input ignores redraw too (harmless: no visual change).
+        assert handle_event(mut s, key(terminal.KEY_F1)) is tui.Action.Redraw
+        // Same contract in the project dialog.
+        let p = new_state()
+        ask_project(mut p)
+        tap_text(mut p, "ab")
+        assert handle_event(mut p, key(terminal.KEY_HOME)) is tui.Action.Redraw
+        assert p.project_input.caret() == 0
     }
 }
 

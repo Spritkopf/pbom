@@ -18,7 +18,7 @@ The  goal of this package is to create a TUI application that manages the materi
 - Adding and editing share one centered modal dialog that shows all fields (name, cost, quantity, supplier, comments) at once: `n` adds a new material, `Enter` edits the cursor row
 - when adding a new material, the quantity field is pre-filled with `1` and the cost field is pre-filled with `0.00`, so that entering a name is enough to add a new material with default values for the other fields
 - In the dialog: `Tab`/`Shift+Tab` and `↓`/`↑` cycle the focused field (wrapping), `Enter` validates all fields and saves, `Esc` cancels; a validation error focuses the first invalid field and is shown inside the dialog
-- Long comment text soft-wraps over additional lines inside the dialog (the value stays one logical string; no newlines are typed), so the whole note remains visible while editing
+- Comments are edited in a native single-line input like every other field; long text scrolls horizontally to keep the caret visible (the value stays one logical string, newlines are never typed)
 - Edit a specific field directly by opening the dialog focused on it (Rename: `r`, Cost: `c`, Supplier: `s`, Comments: `C`)
 - Increase/decrease the quantity of the item on the cursor row with `+`/`-`
 - Delete materials from the list (shortcut: `d`), confirmation needed (`y` confirms, anything else cancels)

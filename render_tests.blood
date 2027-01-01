@@ -12,7 +12,7 @@ priv fn sample() -> State {
 test "browse frame lists every item and the total" {
     let app = tui.TestApp.new<Msg>(80, 24)
     let s = sample()
-    app.draw { mut v => draw(s, mut v) }
+    app.draw { mut v => draw(mut s, mut v) }
     assert app.contains("Bolt")
     assert app.contains("1.50")
     assert app.contains("Acme")
@@ -29,7 +29,7 @@ test "browse frame shows the comments column and truncates long text" {
     let s = sample()
     s.items[0].comments = "short note"
     s.items[1].comments = "this comment is far too long to ever fit into the column"
-    app.draw { mut v => draw(s, mut v) }
+    app.draw { mut v => draw(mut s, mut v) }
     assert app.contains("short note")
     // The engine trims overflow at grapheme boundaries with a trailing ellipsis.
     assert app.contains("\u{2026}")
@@ -38,7 +38,7 @@ test "browse frame shows the comments column and truncates long text" {
 test "empty frame invites the user to add" {
     let app = tui.TestApp.new<Msg>(80, 24)
     let s = new_state()
-    app.draw { mut v => draw(s, mut v) }
+    app.draw { mut v => draw(mut s, mut v) }
     assert app.contains("no items yet")
     assert app.contains("0 items")
 }
@@ -48,8 +48,8 @@ test "add dialog shows every field and the typed text" {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = new_state()
         apply(mut s, .BeginAdd)
-        for c in "Bol".chars() { apply(mut s, .TypeChar(c)) }
-        app.draw { mut v => draw(s, mut v) }
+        tap_text(mut s, "Bol")
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("new item")
         assert app.contains("name")
         assert app.contains("Bol")
@@ -61,18 +61,19 @@ test "add dialog shows every field and the typed text" {
     }
 }
 
-test "long comments soft-wrap over extra lines in the dialog" {
+test "long comments stay on one line and scroll to keep the caret visible" {
     provide { std.sys.MemFs } {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = sample()
         apply(mut s, .EditField(.Comments))
         let note = "the quick brown fox jumps over the lazy dog while the cat watches from the fence posts near the old barn by the creek bank"
-        for c in note.chars() { apply(mut s, .TypeChar(c)) }
-        app.draw { mut v => draw(s, mut v) }
-        // The head sits on the first line, the tail on a later wrapped line:
-        // nothing is truncated away, so both stay visible.
-        assert app.contains("the quick brown fox")
-        assert app.contains("creek bank")
+        tap_text(mut s, note)
+        press_form(mut s, terminal.KEY_LEFT) // caret one char back from the end
+        app.draw { mut v => draw(mut s, mut v) }
+        // One logical line: the tail around the caret stays visible while the
+        // head scrolls out of the box instead of wrapping over extra lines.
+        assert app.contains("creek ban")
+        assert !app.contains("the quick brown fox")
     }
 }
 
@@ -81,7 +82,7 @@ test "edit dialog is prefilled and focused on the field" {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = sample()
         apply(mut s, .EditField(.Cost))
-        app.draw { mut v => draw(s, mut v) }
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("edit item")
         assert app.contains("1.50") // Bolt's cost, prefilled
         assert app.contains("Bolt") // name prefilled too
@@ -93,9 +94,9 @@ test "dialog shows validation errors inside the form" {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = sample()
         apply(mut s, .EditField(.Cost))
-        while s.form.cost.len() > 0 { apply(mut s, .Backspace) }
+        s.form.cost.set_text("") // clear the "1.50" prefill
         apply(mut s, .Commit)
-        app.draw { mut v => draw(s, mut v) }
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("cost must be a number >= 0")
         assert app.contains("edit item") // still open
     }
@@ -106,7 +107,7 @@ test "delete confirmation shows the danger prompt" {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = sample()
         apply(mut s, .AskDelete)
-        app.draw { mut v => draw(s, mut v) }
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("delete 'Bolt'")
         assert app.contains("y confirms")
     }
@@ -118,7 +119,7 @@ test "status message renders on the prompt line" {
         let s = sample()
         apply(mut s, .EditItem)
         apply(mut s, .Commit) // "updated 'Bolt'"
-        app.draw { mut v => draw(s, mut v) }
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("updated 'Bolt'")
     }
 }
@@ -126,7 +127,7 @@ test "status message renders on the prompt line" {
 test "hints reflect the current mode" {
     let app = tui.TestApp.new<Msg>(80, 24)
     let s = sample()
-    app.draw { mut v => draw(s, mut v) }
+    app.draw { mut v => draw(mut s, mut v) }
     assert app.contains("add")
     assert app.contains("save/load")
     assert app.contains("quit")
@@ -137,8 +138,8 @@ test "startup dialog asks for the project name" {
         let app = tui.TestApp.new<Msg>(80, 24)
         let s = new_state()
         ask_project(mut s)
-        for c in "Bridge".chars() { apply(mut s, .TypeChar(c)) }
-        app.draw { mut v => draw(s, mut v) }
+        tap_text(mut s, "Bridge")
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("project name")
         assert app.contains("Bridge")
         assert app.contains("confirm")
@@ -151,7 +152,7 @@ test "startup dialog shows the validation error inside" {
         let s = new_state()
         ask_project(mut s)
         apply(mut s, .Commit) // empty name: error inside the dialog
-        app.draw { mut v => draw(s, mut v) }
+        app.draw { mut v => draw(mut s, mut v) }
         assert app.contains("project name must not be empty")
         assert (s.mode is .AskProject) // still open
     }
@@ -161,6 +162,30 @@ test "header shows the project name once set" {
     let app = tui.TestApp.new<Msg>(80, 24)
     let s = sample()
     s.project_name = "Bridge"
-    app.draw { mut v => draw(s, mut v) }
+    app.draw { mut v => draw(mut s, mut v) }
     assert app.contains("pbom — Bridge")
+}
+
+test "engine focus follows the form field so the cursor paints there" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .EditField(.Comments))
+        assert s.form.focus == field_index(.Comments)
+        let _ = app.draw { mut v =>
+            draw(mut s, mut v)
+            // paint_input emits the terminal cursor only for FOCUS_ACTIVE nodes,
+            // so exactly the focused field's input may carry that flag. Inputs
+            // appear in push order: name first, comments last.
+            let inputs: Vec<u64> = []
+            for i in 0..v.decl.len() {
+                if v.decl.kind[i] is .Input { inputs.push(i) }
+            }
+            assert inputs.len() == 5
+            let nnode = inputs[0]
+            let cnode = inputs[inputs.len() - 1]
+            assert (v.decl.focus_flags[cnode] & tui.engine.FOCUS_ACTIVE) != 0u8
+            assert (v.decl.focus_flags[nnode] & tui.engine.FOCUS_ACTIVE) == 0u8
+        };
+    }
 }
