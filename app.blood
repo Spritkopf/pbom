@@ -10,7 +10,7 @@ pub enum Msg {
     MoveDown,
     BeginAdd,
     AskDelete,
-    /// r/c/s: open the modal form prefilled, focused on that field.
+    /// r/c/s/C: open the modal form prefilled, focused on that field.
     EditField(Field),
     /// +/-: increase/decrease the quantity of the item on the cursor row.
     BumpQty(i64),
@@ -95,6 +95,7 @@ priv fn browse_key(code: u32) -> Option<Msg> {
     if code == 'r' { return .Some(.EditField(.Name)) }
     if code == 'c' { return .Some(.EditField(.Cost)) }
     if code == 's' { return .Some(.EditField(.Supplier)) }
+    if code == 'C' { return .Some(.EditField(.Comments)) }
     if code == 'S' { return .Some(.Save) }
     if code == 'L' { return .Some(.Load) }
     if code == 'q' { return .Some(.Quit) }

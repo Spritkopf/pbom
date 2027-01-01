@@ -21,6 +21,8 @@ pub fn encode(items: Vec<Item>, project_name: str) -> str {
         std.text.push_u64(mut out, it.quantity)
         out.push("\nsupplier = ")
         out.push(toml.format_toml_string(it.supplier))
+        out.push("\ncomments = ")
+        out.push(toml.format_toml_string(it.comments))
         out.push("\n")
     }
     out
@@ -87,7 +89,10 @@ pub fn decode(text: str) -> Result<(Vec<Item>, str), str> {
         let .Some(supplier) = entry.get_str("supplier") else {
             return .Err("${at}: missing or non-string 'supplier'")
         }
-        items.push(Item { name, cost, quantity: q.to_u64(), supplier })
+        let .Some(comments) = entry.get_str("comments") else {
+            return .Err("${at}: missing or non-string 'comments'")
+        }
+        items.push(Item { name, cost, quantity: q.to_u64(), supplier, comments })
     }
     .Ok((items, project_name))
 }

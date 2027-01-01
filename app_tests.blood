@@ -15,8 +15,8 @@ priv fn release(code: u32) -> terminal.Event {
 
 priv fn typed(s: str) -> State {
     let items: Vec<Item> = [
-        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme" },
-        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Acme" },
+        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme", comments: "" },
+        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Acme", comments: "" },
     ]
     state_with(items)
 }
@@ -35,6 +35,7 @@ test "browse keys map to messages" {
     assert key_to_msg(s, key('r')) is .Some(.EditField(.Name))
     assert key_to_msg(s, key('c')) is .Some(.EditField(.Cost))
     assert key_to_msg(s, key('s')) is .Some(.EditField(.Supplier))
+    assert key_to_msg(s, key('C')) is .Some(.EditField(.Comments))
     assert key_to_msg(s, key('S')) is .Some(.Save)
     assert key_to_msg(s, key('L')) is .Some(.Load)
     assert key_to_msg(s, key('q')) is .Some(.Quit)
@@ -95,6 +96,21 @@ test "delete confirmation: y confirms, anything else cancels" {
     }
 }
 
+test "C opens the dialog focused on comments and commit updates them" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .MoveDown)
+        assert s.selected == 1
+        apply(mut s, .EditField(.Comments))
+        assert (s.mode is .Form)
+        assert s.form.focus == 4
+        for c in "oil threads".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Commit)
+        assert s.items[1].comments == "oil threads"
+        assert s.mode is .Browse
+    }
+}
+
 test "add form dialog fills fields via tab and appends the item" {
     provide { std.sys.MemFs } {
         let s = typed("")
@@ -113,6 +129,8 @@ test "add form dialog fills fields via tab and appends the item" {
         for c in "7".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Tab)
         for c in "Usco".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .Tab)
+        for c in "hex head".chars() { apply(mut s, .TypeChar(c)) }
         apply(mut s, .Commit)
         assert s.items.len() == 3
         let last = s.items[2]
@@ -120,6 +138,7 @@ test "add form dialog fills fields via tab and appends the item" {
         assert last.cost == 2.5
         assert last.quantity == 7
         assert last.supplier == "Usco"
+        assert last.comments == "hex head"
         assert s.mode is .Browse
         assert s.selected == 2
     }
@@ -130,13 +149,14 @@ test "typing just a name adds the item with default values" {
         let s = typed("")
         apply(mut s, .BeginAdd)
         for c in "Screw".chars() { apply(mut s, .TypeChar(c)) }
-        apply(mut s, .Commit) // cost/quantity prefilled, supplier optional
+        apply(mut s, .Commit) // cost/quantity prefilled, supplier/comments optional
         assert s.items.len() == 3
         let last = s.items[2]
         assert last.name == "Screw"
         assert last.cost == 0.0
         assert last.quantity == 1
         assert last.supplier == ""
+        assert last.comments == ""
         assert s.mode is .Browse
     }
 }

@@ -3,8 +3,8 @@ namespace pbom
 
 priv fn sample() -> State {
     let items: Vec<Item> = [
-        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme" },
-        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Usco" },
+        Item { name: "Bolt", cost: 1.5, quantity: 10, supplier: "Acme", comments: "" },
+        Item { name: "Nut", cost: 0.25, quantity: 40, supplier: "Usco", comments: "" },
     ]
     state_with(items)
 }
@@ -22,6 +22,17 @@ test "browse frame lists every item and the total" {
     // 2 items, total 1.5*10 + 0.25*40 = 15 + 10 = 25.00
     assert app.contains("2 items")
     assert app.contains("25.00")
+}
+
+test "browse frame shows the comments column and truncates long text" {
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let s = sample()
+    s.items[0].comments = "short note"
+    s.items[1].comments = "this comment is far too long to ever fit into the column"
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("short note")
+    // The engine trims overflow at grapheme boundaries with a trailing ellipsis.
+    assert app.contains("\u{2026}")
 }
 
 test "empty frame invites the user to add" {
@@ -45,7 +56,23 @@ test "add dialog shows every field and the typed text" {
         assert app.contains("cost")
         assert app.contains("quantity")
         assert app.contains("supplier")
+        assert app.contains("comments")
         assert app.contains("next field")
+    }
+}
+
+test "long comments soft-wrap over extra lines in the dialog" {
+    provide { std.sys.MemFs } {
+        let app = tui.TestApp.new<Msg>(80, 24)
+        let s = sample()
+        apply(mut s, .EditField(.Comments))
+        let note = "the quick brown fox jumps over the lazy dog while the cat watches from the fence posts near the old barn by the creek bank"
+        for c in note.chars() { apply(mut s, .TypeChar(c)) }
+        app.draw { mut v => draw(s, mut v) }
+        // The head sits on the first line, the tail on a later wrapped line:
+        // nothing is truncated away, so both stay visible.
+        assert app.contains("the quick brown fox")
+        assert app.contains("creek bank")
     }
 }
 

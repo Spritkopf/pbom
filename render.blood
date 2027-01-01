@@ -9,6 +9,8 @@ priv fn table_cols() -> Vec<tui.kit.TableCol> {
         tui.kit.TableCol { title: "cost", width: .Fixed { cells: 10 }, align: .End, sortable: false },
         tui.kit.TableCol { title: "qty", width: .Fixed { cells: 6 }, align: .End, sortable: false },
         tui.kit.TableCol { title: "supplier", width: .Fill, align: .Start, sortable: false },
+        // Overflow is trimmed by the engine with a trailing ellipsis (grapheme-safe).
+        tui.kit.TableCol { title: "comments", width: .Fill, align: .Start, sortable: false },
     ]
     cols
 }
@@ -76,6 +78,7 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
                     tui.kit.table_cell(mut v, fmt_money(it.cost), cols[1], th.text.foreground, th.text.attributes)
                     tui.kit.table_cell(mut v, std.text.show(it.quantity), cols[2], th.text.foreground, th.text.attributes)
                     tui.kit.table_cell(mut v, it.supplier.clone(), cols[3], th.quiet.foreground, th.quiet.attributes)
+                    tui.kit.table_cell(mut v, it.comments.clone(), cols[4], th.quiet.foreground, th.quiet.attributes)
                 }
             }
         }
@@ -148,6 +151,7 @@ priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
         draw_form_field(s, mut v, .Cost, s.form.cost.clone())
         draw_form_field(s, mut v, .Quantity, s.form.quantity.clone())
         draw_form_field(s, mut v, .Supplier, s.form.supplier.clone())
+        draw_form_field(s, mut v, .Comments, s.form.comments.clone())
         if s.status.len() > 0 {
             v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
                 v.text(s.status.clone(), foreground: th.danger.foreground, attributes: th.danger.attributes)
@@ -170,9 +174,18 @@ priv fn draw_form_field(s: State, mut v: tui.View<Msg>, f: Field, value: str) {
     let val_fg = if active { th.accent.foreground } else { th.text.foreground }
     let val_attrs = if active { th.accent.attributes } else { th.text.attributes }
     let shown = if active { "${value}\u{2595}" } else { value }
-    v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
-        v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
-        v.text(shown, foreground: val_fg, attributes: val_attrs)
+    if f is .Comments {
+        // Comments can run long: soft-wrap the value over extra lines so every
+        // character stays visible while typing (the modal hugs its content).
+        v.row(tui.Box { width: .Fill, height: .Hug, gap: 2 }) { mut v =>
+            v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
+            v.text(shown, width: .Fill, wrap: true, foreground: val_fg, attributes: val_attrs)
+        }
+    } else {
+        v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
+            v.text(pad_label(field_label(f)), foreground: lab_fg, attributes: lab_attrs)
+            v.text(shown, foreground: val_fg, attributes: val_attrs)
+        }
     }
 }
 
@@ -206,7 +219,7 @@ priv fn draw_hints(s: State, mut v: tui.View<Msg>) {
                 tui.kit.KeyHint { key: "enter", label: "edit" },
                 tui.kit.KeyHint { key: "d", label: "delete" },
                 tui.kit.KeyHint { key: "+/-", label: "qty" },
-                tui.kit.KeyHint { key: "r/c/s", label: "field" },
+                tui.kit.KeyHint { key: "r/c/s/C", label: "field" },
                 tui.kit.KeyHint { key: "S/L", label: "save/load" },
                 tui.kit.KeyHint { key: "q", label: "quit" },
             ]

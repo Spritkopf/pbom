@@ -8,11 +8,12 @@ pub struct Item {
     pub cost: f64,
     pub quantity: u64,
     pub supplier: str,
+    pub comments: str,
 }
 
 /// Which field of an item is being edited.
 @derive(Copy)
-pub enum Field { Name, Cost, Quantity, Supplier }
+pub enum Field { Name, Cost, Quantity, Supplier, Comments }
 
 /// What the app is currently doing.
 @derive(Copy)
@@ -32,7 +33,8 @@ pub struct Form {
     pub cost: str,
     pub quantity: str,
     pub supplier: str,
-    /// Focused field: 0 name, 1 cost, 2 quantity, 3 supplier. Tab cycles.
+    pub comments: str,
+    /// Focused field: 0 name, 1 cost, 2 quantity, 3 supplier, 4 comments. Tab cycles.
     pub focus: u64,
     /// `.None` = adding a new item; `.Some(i)` = editing item `i`.
     pub target: Option<u64>,
@@ -59,7 +61,7 @@ pub fn new_state() -> State {
 }
 
 priv fn empty_form(return_to: Mode) -> Form {
-    Form { name: "", cost: "", quantity: "", supplier: "", focus: 0, target: .None, return_to }
+    Form { name: "", cost: "", quantity: "", supplier: "", comments: "", focus: 0, target: .None, return_to }
 }
 
 /// Build a state from loaded items, clamping the selection.
@@ -96,10 +98,10 @@ pub fn bump_qty(mut s: State, delta: i64) {
 
 /// Open the modal form to add a new item (focus on name). Cost and quantity
 /// are prefilled with defaults (0.00 / 1) so typing a name alone is enough;
-/// supplier stays empty because it is optional.
+/// supplier and comments stay empty because they are optional.
 pub fn begin_add(mut s: State) {
     let return_to = s.mode
-    s.form = Form { name: "", cost: "0.00", quantity: "1", supplier: "", focus: 0, target: .None, return_to }
+    s.form = Form { name: "", cost: "0.00", quantity: "1", supplier: "", comments: "", focus: 0, target: .None, return_to }
     s.mode = .Form
     s.status = ""
 }
@@ -114,6 +116,7 @@ pub fn begin_edit(mut s: State, f: Field) {
         cost: fmt_money(it.cost),
         quantity: std.text.show(it.quantity),
         supplier: it.supplier.clone(),
+        comments: it.comments.clone(),
         focus: field_index(f),
         target: .Some(s.selected),
         return_to,
@@ -130,7 +133,7 @@ pub fn edit_selected(mut s: State) {
 /// Cycle the focused form field by `delta` (wrapping). Tab/↓ is +1, Shift+Tab/↑ is -1.
 pub fn focus_field(mut s: State, delta: i64) {
     if !(s.mode is .Form) { return }
-    let n = 4i64
+    let n = 5i64
     let next = (s.form.focus.to_i64() + delta) % n
     if next < 0 { next += n }
     s.form.focus = next.to_u64()
@@ -193,7 +196,8 @@ pub fn push_char(mut s: State, c: u32) {
         0 => std.text.push_scalar(mut s.form.name, c),
         1 => std.text.push_scalar(mut s.form.cost, c),
         2 => std.text.push_scalar(mut s.form.quantity, c),
-        _ => std.text.push_scalar(mut s.form.supplier, c),
+        3 => std.text.push_scalar(mut s.form.supplier, c),
+        _ => std.text.push_scalar(mut s.form.comments, c),
     }
 }
 
@@ -204,7 +208,8 @@ pub fn pop_char(mut s: State) {
         0 => pop_scalar(mut s.form.name),
         1 => pop_scalar(mut s.form.cost),
         2 => pop_scalar(mut s.form.quantity),
-        _ => pop_scalar(mut s.form.supplier),
+        3 => pop_scalar(mut s.form.supplier),
+        _ => pop_scalar(mut s.form.comments),
     }
 }
 
@@ -233,12 +238,13 @@ pub fn commit(mut s: State) -> bool {
         s.status = "quantity must be a whole number >= 0"
         return false
     }
-    // Supplier is optional: any value, including empty, commits.
+    // Supplier and comments are optional: any value, including empty, commits.
     let name = s.form.name.trim().clone()
     let supplier = s.form.supplier.trim().clone()
+    let comments = s.form.comments.trim().clone()
     match s.form.target {
         .None => {
-            let item = Item { name: name.clone(), cost, quantity: qty, supplier: supplier.clone() }
+            let item = Item { name: name.clone(), cost, quantity: qty, supplier: supplier.clone(), comments: comments.clone() }
             s.items.push(item)
             s.selected = s.items.len() - 1u64
             s.mode = s.form.return_to
@@ -250,6 +256,7 @@ pub fn commit(mut s: State) -> bool {
             s.items[idx].cost = cost
             s.items[idx].quantity = qty
             s.items[idx].supplier = supplier.clone()
+            s.items[idx].comments = comments.clone()
             s.mode = s.form.return_to
             s.status = "updated '${name}'"
         }
@@ -273,16 +280,18 @@ pub fn field_label(f: Field) -> str {
         .Cost => "cost",
         .Quantity => "quantity",
         .Supplier => "supplier",
+        .Comments => "comments",
     }
 }
 
-/// Form focus index for a field (0 name, 1 cost, 2 quantity, 3 supplier).
+/// Form focus index for a field (0 name, 1 cost, 2 quantity, 3 supplier, 4 comments).
 pub fn field_index(f: Field) -> u64 {
     match f {
         .Name => 0,
         .Cost => 1,
         .Quantity => 2,
         .Supplier => 3,
+        .Comments => 4,
     }
 }
 

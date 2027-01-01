@@ -10,7 +10,7 @@ test "new state starts empty in browse mode" {
 }
 
 test "state_with clamps selection into range" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     assert s.items.len() == 1
     assert s.selected == 0
@@ -18,8 +18,8 @@ test "state_with clamps selection into range" {
 
 test "move_sel clamps at both ends" {
     let items = [
-        Item { name: "a", cost: 1.0, quantity: 1, supplier: "s" },
-        Item { name: "b", cost: 2.0, quantity: 2, supplier: "s" },
+        Item { name: "a", cost: 1.0, quantity: 1, supplier: "s", comments: "" },
+        Item { name: "b", cost: 2.0, quantity: 2, supplier: "s", comments: "" },
     ]
     let s0 = state_with(items.to_vec())
     let s = s0
@@ -39,8 +39,8 @@ test "move_sel on empty list is a no-op" {
 
 test "bump_qty adjusts the selected item and clamps at zero" {
     let items = [
-        Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" },
-        Item { name: "b", cost: 2.0, quantity: 5, supplier: "s" },
+        Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" },
+        Item { name: "b", cost: 2.0, quantity: 5, supplier: "s", comments: "" },
     ]
     let s = state_with(items.to_vec())
     bump_qty(mut s, 3)
@@ -68,6 +68,7 @@ test "add form prefills cost and quantity defaults" {
     assert s.form.cost == "0.00"
     assert s.form.quantity == "1"
     assert s.form.supplier == "" // optional field starts empty
+    assert s.form.comments == "" // optional field starts empty
 }
 
 test "add form commits with just a name (defaults, empty supplier)" {
@@ -85,7 +86,7 @@ test "add form commits with just a name (defaults, empty supplier)" {
 }
 
 test "edit form accepts an empty supplier" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Supplier)
     while s.form.supplier.len() > 0 { pop_char(mut s) }
@@ -107,6 +108,8 @@ test "add form fills every field and appends the item" {
     s.form.quantity = "4"
     focus_field(mut s, 1)
     s.form.supplier = "TimberCo"
+    focus_field(mut s, 1)
+    s.form.comments = "glue before drilling"
     assert commit(mut s)
     assert (s.mode is .Browse)
     assert s.items.len() == 1
@@ -115,6 +118,7 @@ test "add form fills every field and appends the item" {
     assert it.cost == 12.5
     assert it.quantity == 4
     assert it.supplier == "TimberCo"
+    assert it.comments == "glue before drilling"
     assert s.selected == 0
 }
 
@@ -162,14 +166,58 @@ test "tab cycles focus and wraps around" {
     assert s.form.focus == 2
     focus_field(mut s, 1)
     assert s.form.focus == 3
+    focus_field(mut s, 1)
+    assert s.form.focus == 4
     focus_field(mut s, 1) // wraps to the first field
     assert s.form.focus == 0
     focus_field(mut s, -1) // wraps backwards to the last field
-    assert s.form.focus == 3
+    assert s.form.focus == 4
+}
+
+test "comments are optional and trimmed on commit" {
+    let s = new_state()
+    begin_add(mut s)
+    s.form.name = "Bolt"
+    focus_field(mut s, 1) // cost
+    focus_field(mut s, 1) // quantity
+    focus_field(mut s, 1) // supplier
+    focus_field(mut s, 1) // comments
+    assert s.form.focus == 4
+    s.form.comments = "  do not tighten  "
+    assert commit(mut s)
+    assert s.items[0].comments == "do not tighten"
+    // Empty comments commit fine too.
+    begin_add(mut s)
+    s.form.name = "Nut"
+    assert commit(mut s)
+    assert s.items[1].comments == ""
+}
+
+test "edit form prefills and focuses the comments field" {
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "fragile" }]
+    let s = state_with(items.to_vec())
+    begin_edit(mut s, .Comments)
+    assert (s.mode is .Form)
+    assert s.form.focus == 4
+    assert s.form.comments == "fragile"
+    while s.form.comments.len() > 0 { pop_char(mut s) }
+    assert commit(mut s)
+    assert s.items[0].comments == ""
+}
+
+test "typing lands in the comments field when focused" {
+    let s = new_state()
+    begin_add(mut s)
+    focus_field(mut s, 4)
+    push_char(mut s, 'x')
+    push_char(mut s, '\u{e4}')
+    assert s.form.comments == "x\u{e4}"
+    pop_char(mut s)
+    assert s.form.comments == "x"
 }
 
 test "edit form is prefilled and focused on the requested field" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Cost)
     assert (s.mode is .Form)
@@ -186,7 +234,7 @@ test "edit form is prefilled and focused on the requested field" {
 }
 
 test "edit form rejects invalid input and stays open" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Quantity)
     s.form.quantity = "abc"
@@ -196,7 +244,7 @@ test "edit form rejects invalid input and stays open" {
 }
 
 test "edit form rejects an empty name" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     begin_edit(mut s, .Name)
     s.form.name = "  "
@@ -205,7 +253,7 @@ test "edit form rejects an empty name" {
 }
 
 test "edit_selected opens the dialog on the name field and cancels to browse" {
-    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s" }]
+    let items = [Item { name: "a", cost: 1.0, quantity: 2, supplier: "s", comments: "" }]
     let s = state_with(items.to_vec())
     edit_selected(mut s)
     assert (s.mode is .Form)
@@ -220,8 +268,8 @@ test "edit_selected opens the dialog on the name field and cancels to browse" {
 
 test "delete removes the selected item and clamps" {
     let items = [
-        Item { name: "a", cost: 1.0, quantity: 1, supplier: "s" },
-        Item { name: "b", cost: 2.0, quantity: 1, supplier: "s" },
+        Item { name: "a", cost: 1.0, quantity: 1, supplier: "s", comments: "" },
+        Item { name: "b", cost: 2.0, quantity: 1, supplier: "s", comments: "" },
     ]
     let s = state_with(items.to_vec())
     s.selected = 1
@@ -296,8 +344,8 @@ test "parse_cost and parse_qty validation" {
 
 test "total_cost sums cost times quantity" {
     let items = [
-        Item { name: "a", cost: 2.0, quantity: 3, supplier: "s" },
-        Item { name: "b", cost: 0.5, quantity: 2, supplier: "s" },
+        Item { name: "a", cost: 2.0, quantity: 3, supplier: "s", comments: "" },
+        Item { name: "b", cost: 0.5, quantity: 2, supplier: "s", comments: "" },
     ]
     assert total_cost(items.to_vec()) == 7.0
     assert total_cost(Vec.new<Item>()) == 0.0
@@ -308,4 +356,5 @@ test "field labels" {
     assert field_label(.Cost) == "cost"
     assert field_label(.Quantity) == "quantity"
     assert field_label(.Supplier) == "supplier"
+    assert field_label(.Comments) == "comments"
 }
