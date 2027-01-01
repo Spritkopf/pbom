@@ -183,10 +183,29 @@ pub fn project_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
     s.project_input.handle_key(key)
 }
 
-/// Forward one key event to the focused form field's text input.
+/// Whether a key event may reach a numeric form field (cost or quantity).
+/// Modifier chords (Ctrl/Alt/…) and functional keys (arrows, Home/End, Backspace,
+/// Delete, …) are editing keys and always pass; plain scalars only pass when they
+/// are digits ('.' additionally when `dot` is set), so letters and punctuation
+/// never end up typed into a numeric field.
+priv fn numeric_key_allowed(key: tui.KeyEvent, dot: bool) -> bool {
+    let chords = terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META
+    if (key.mods & chords) != 0 { return true }
+    let code = key.code
+    if code < 32 || code == 127 { return true } // control codes (backspace, …)
+    if code >= 0xE000 && code <= 0xF8FF { return true } // Kitty functional-key block
+    if code >= '0' && code <= '9' { return true }
+    dot && code == '.'
+}
+
+/// Forward one key event to the focused form field's text input. The numeric
+/// fields (cost, quantity) only accept digits ('.' additionally for cost):
+/// letters and other characters are ignored; editing keys still work.
 pub fn form_edit_key(mut s: State, key: tui.KeyEvent) -> tui.InputAction {
     if !(s.mode is .Form) { return tui.InputAction.None }
     let f = s.form.focus
+    if f == 1 && !numeric_key_allowed(key, true) { return tui.InputAction.None }
+    if f == 2 && !numeric_key_allowed(key, false) { return tui.InputAction.None }
     if f == 0 { return s.form.name.handle_key(key) }
     if f == 1 { return s.form.cost.handle_key(key) }
     if f == 2 { return s.form.quantity.handle_key(key) }
