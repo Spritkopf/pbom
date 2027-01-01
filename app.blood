@@ -28,6 +28,9 @@ pub enum Msg {
     /// A printable Unicode scalar typed while a form or the project dialog is open.
     TypeChar(u32),
     Backspace,
+    /// ←/→: move the text caret inside the focused input by one character.
+    CaretLeft,
+    CaretRight,
     Save,
     Load,
     Quit,
@@ -64,6 +67,9 @@ priv fn form_key(code: u32, mods: u8) -> Option<Msg> {
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
     if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
+    // Left/Right move the text caret inside the focused field.
+    if code == terminal.KEY_LEFT { return .Some(.CaretLeft) }
+    if code == terminal.KEY_RIGHT { return .Some(.CaretRight) }
     // Printable text; functional keys live in the kitty private-use block (>= 57348).
     if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
     .None
@@ -80,6 +86,8 @@ priv fn ask_project_key(code: u32) -> Option<Msg> {
     if code == terminal.KEY_ENTER { return .Some(.Commit) }
     if code == terminal.KEY_ESCAPE { return .Some(.Cancel) }
     if code == terminal.KEY_BACKSPACE { return .Some(.Backspace) }
+    if code == terminal.KEY_LEFT { return .Some(.CaretLeft) }
+    if code == terminal.KEY_RIGHT { return .Some(.CaretRight) }
     if code >= 0x20 && code != 0x7f && code < 57348 { return .Some(.TypeChar(code)) }
     .None
 }
@@ -138,6 +146,12 @@ pub fn apply(mut s: State, msg: Msg) needs { std.sys.Fs } {
         }
         .Backspace => {
             if s.mode is .AskProject { pop_project_char(mut s) } else { pop_char(mut s) }
+        }
+        .CaretLeft => {
+            if s.mode is .AskProject { move_project_caret(mut s, -1) } else { move_form_caret(mut s, -1) }
+        }
+        .CaretRight => {
+            if s.mode is .AskProject { move_project_caret(mut s, 1) } else { move_form_caret(mut s, 1) }
         }
         .Save => do_save(mut s),
         .Load => do_load(mut s),

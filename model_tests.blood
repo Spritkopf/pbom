@@ -358,3 +358,84 @@ test "field labels" {
     assert field_label(.Supplier) == "supplier"
     assert field_label(.Comments) == "comments"
 }
+test "caret moves left and right within the focused field" {
+    let s = new_state()
+    begin_add(mut s)
+    for c in "abc".chars() { push_char(mut s, c) }
+    assert s.form.name == "abc"
+    assert s.form.carets[0] == 3
+    move_form_caret(mut s, -1)
+    move_form_caret(mut s, -1)
+    assert s.form.carets[0] == 1 // between 'a' and 'b'
+    push_char(mut s, 'x')
+    assert s.form.name == "axbc"
+    assert s.form.carets[0] == 2 // just past the inserted 'x'
+    pop_char(mut s) // caret sits right behind 'x': backspace removes it
+    assert s.form.name == "abc"
+    assert s.form.carets[0] == 1
+    move_form_caret(mut s, 1)
+    assert s.form.carets[0] == 2
+}
+
+test "caret clamps at both ends of the field" {
+    let s = new_state()
+    begin_add(mut s)
+    move_form_caret(mut s, -1)
+    assert s.form.carets[0] == 0
+    for c in "ab".chars() { push_char(mut s, c) }
+    move_form_caret(mut s, 5)
+    assert s.form.carets[0] == 2 // clamped to end
+    move_form_caret(mut s, -9)
+    assert s.form.carets[0] == 0 // clamped to start
+}
+
+test "backspace deletes the character before the caret, utf8 aware" {
+    let s = new_state()
+    begin_add(mut s)
+    for c in "a\u{e4}b".chars() { push_char(mut s, c) }
+    assert s.form.name == "a\u{e4}b"
+    move_form_caret(mut s, -1) // caret between ä and b
+    pop_char(mut s)            // must remove the whole 'ä', not a half byte
+    assert s.form.name == "ab"
+    assert s.form.carets[0] == 1
+}
+
+test "each field keeps its own caret across focus changes" {
+    let s = new_state()
+    begin_add(mut s)
+    for c in "abc".chars() { push_char(mut s, c) }
+    move_form_caret(mut s, -2) // name caret at 1
+    focus_field(mut s, 1)      // cost ("0.00", caret at end)
+    assert s.form.carets[1] == 4
+    push_char(mut s, '5')
+    assert s.form.cost == "0.005"
+    focus_field(mut s, -1)     // back to name
+    assert s.form.carets[0] == 1
+    push_char(mut s, 'x')
+    assert s.form.name == "axbc"
+}
+
+test "project dialog caret moves and edits in place" {
+    let s = new_state()
+    ask_project(mut s)
+    for c in "abc".chars() { push_project_char(mut s, c) }
+    move_project_caret(mut s, -1)
+    push_project_char(mut s, 'x')
+    assert s.project_input == "abxc"
+    pop_project_char(mut s) // removes the 'x' before the caret
+    assert s.project_input == "abc"
+    assert s.project_caret == 2
+}
+
+test "field_with_caret splices the marker at the caret offset" {
+    let s = new_state()
+    begin_add(mut s)
+    for c in "abc".chars() { push_char(mut s, c) }
+    move_form_caret(mut s, -1)
+    assert field_with_caret(s) == "ab\u{2595}c"
+    let p = new_state()
+    ask_project(mut p)
+    for c in "ab".chars() { push_project_char(mut p, c) }
+    move_project_caret(mut p, -1)
+    assert project_input_with_caret(p) == "a\u{2595}b"
+}

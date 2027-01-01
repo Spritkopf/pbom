@@ -69,6 +69,9 @@ test "form mode types text and cycles fields with tab and arrows" {
         assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
         assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
         assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
+        // Left/Right move the text caret inside the focused field.
+        assert key_to_msg(s, key(terminal.KEY_LEFT)) is .Some(.CaretLeft)
+        assert key_to_msg(s, key(terminal.KEY_RIGHT)) is .Some(.CaretRight)
         // Tab, Shift+Tab, and the up/down arrows cycle the focused field.
         assert key_to_msg(s, key(terminal.KEY_TAB)) is .Some(.Tab)
         assert key_to_msg(s, key_mods(terminal.KEY_TAB, terminal.MOD_SHIFT)) is .Some(.TabBack)
@@ -278,6 +281,8 @@ test "project dialog keys: text, backspace, enter commits, esc cancels" {
     assert key_to_msg(s, key(terminal.KEY_ENTER)) is .Some(.Commit)
     assert key_to_msg(s, key(terminal.KEY_ESCAPE)) is .Some(.Cancel)
     assert key_to_msg(s, key(terminal.KEY_BACKSPACE)) is .Some(.Backspace)
+    assert key_to_msg(s, key(terminal.KEY_LEFT)) is .Some(.CaretLeft)
+    assert key_to_msg(s, key(terminal.KEY_RIGHT)) is .Some(.CaretRight)
 }
 
 test "project name dialog validates and commits" {
@@ -304,6 +309,29 @@ test "project dialog backspace edits and esc skips" {
         apply(mut s, .Cancel)
         assert (s.mode is .Browse)
         assert s.project_name == ""
+    }
+}
+
+test "caret messages move the text caret in form and project dialogs" {
+    provide { std.sys.MemFs } {
+        let s = typed("")
+        apply(mut s, .BeginAdd)
+        for c in "abc".chars() { apply(mut s, .TypeChar(c)) }
+        apply(mut s, .CaretLeft)
+        apply(mut s, .CaretLeft)
+        apply(mut s, .TypeChar('x'))
+        assert s.form.name == "axbc"
+        apply(mut s, .Backspace) // caret sits just past the 'x': it gets removed
+        assert s.form.name == "abc"
+        apply(mut s, .CaretRight)
+        assert s.form.carets[0] == 2
+        // The project dialog gets the same treatment.
+        let p = new_state()
+        ask_project(mut p)
+        for c in "ab".chars() { apply(mut p, .TypeChar(c)) }
+        apply(mut p, .CaretLeft)
+        apply(mut p, .TypeChar('z'))
+        assert p.project_input == "azb"
     }
 }
 

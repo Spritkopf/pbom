@@ -122,7 +122,7 @@ priv fn draw_project_dialog(s: State, mut v: tui.View<Msg>) {
     tui.kit.modal(mut v, "project", "new project — name it", overlay) { mut v =>
         v.row(tui.Box { width: .Fill, height: .fixed(1), gap: 2 }) { mut v =>
             v.text("project name", foreground: th.accent.foreground, attributes: th.accent.attributes)
-            v.text("${s.project_input}\u{2595}", foreground: th.accent.foreground, attributes: th.accent.attributes)
+            v.text(project_input_with_caret(s), foreground: th.accent.foreground, attributes: th.accent.attributes)
         }
         if s.status.len() > 0 {
             v.row(tui.Box { width: .Fill, height: .fixed(1) }) { mut v =>
@@ -159,6 +159,7 @@ priv fn draw_form_dialog(s: State, mut v: tui.View<Msg>) {
         }
         let hints: Vec<tui.kit.KeyHint> = [
             tui.kit.KeyHint { key: "tab/↑↓", label: "next field" },
+            tui.kit.KeyHint { key: "←/→", label: "caret" },
             tui.kit.KeyHint { key: "enter", label: "save" },
             tui.kit.KeyHint { key: "esc", label: "cancel" },
         ]
@@ -173,7 +174,8 @@ priv fn draw_form_field(s: State, mut v: tui.View<Msg>, f: Field, value: str) {
     let lab_attrs = if active { th.accent.attributes } else { th.quiet.attributes }
     let val_fg = if active { th.accent.foreground } else { th.text.foreground }
     let val_attrs = if active { th.accent.attributes } else { th.text.attributes }
-    let shown = if active { "${value}\u{2595}" } else { value }
+    // The focused field shows its caret (▕) at the caret offset, not just at the end.
+    let shown = if active { field_with_caret(s) } else { value }
     if f is .Comments {
         // Comments can run long: soft-wrap the value over extra lines so every
         // character stays visible while typing (the modal hugs its content).
