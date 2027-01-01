@@ -41,7 +41,8 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
     let cols = table_cols()
     let ts = tui.kit.TableState.new()
-    // Chrome around the table: padding, title row, header row, prompt row, hints row.
+    // Chrome around the table: outer padding (2), title row, table header row, prompt
+    // row, hints row, and the gaps between the outer column's children.
     let chrome: u16 = 9u16
     let avail = if v.height() > chrome { v.height() - chrome } else { 1u16 }
     let view_rows = avail.to_u64()
@@ -49,22 +50,26 @@ priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     ts.clamp(s.items.len(), view_rows)
     let (first, _) = ts.visible_bounds(s.items.len(), view_rows)
 
-    tui.kit.table_header(mut v, "th", cols, ts, 2)
-    if s.items.len() == 0 {
-        v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
-            v.text("no items yet — press n to add one", foreground: th.faint.foreground, attributes: th.faint.attributes)
-        }
-        return
-    }
-    let last = if first + view_rows < s.items.len() { first + view_rows } else { s.items.len() }
-    for i in first..last {
-        let it = s.items[i]
-        let selected = i == s.selected
-        tui.kit.table_row(mut v, i, selected, 2) { mut v =>
-            tui.kit.table_cell(mut v, it.name.clone(), cols[0], th.text.foreground, th.text.attributes)
-            tui.kit.table_cell(mut v, fmt_money(it.cost), cols[1], th.text.foreground, th.text.attributes)
-            tui.kit.table_cell(mut v, std.text.show(it.quantity), cols[2], th.text.foreground, th.text.attributes)
-            tui.kit.table_cell(mut v, it.supplier.clone(), cols[3], th.quiet.foreground, th.quiet.attributes)
+    // Own column with gap 0 so rows sit flush like a table/list; the outer
+    // column's gap would otherwise put a blank line between every row.
+    v.col(tui.Box { width: .Fill, height: .Hug, gap: 0 }) { mut v =>
+        tui.kit.table_header(mut v, "th", cols, ts, 2)
+        if s.items.len() == 0 {
+            v.row(tui.Box { width: .Fill, height: .fixed(1), padding: .x(1) }) { mut v =>
+                v.text("no items yet — press n to add one", foreground: th.faint.foreground, attributes: th.faint.attributes)
+            }
+        } else {
+            let last = if first + view_rows < s.items.len() { first + view_rows } else { s.items.len() }
+            for i in first..last {
+                let it = s.items[i]
+                let selected = i == s.selected
+                tui.kit.table_row(mut v, i, selected, 2) { mut v =>
+                    tui.kit.table_cell(mut v, it.name.clone(), cols[0], th.text.foreground, th.text.attributes)
+                    tui.kit.table_cell(mut v, fmt_money(it.cost), cols[1], th.text.foreground, th.text.attributes)
+                    tui.kit.table_cell(mut v, std.text.show(it.quantity), cols[2], th.text.foreground, th.text.attributes)
+                    tui.kit.table_cell(mut v, it.supplier.clone(), cols[3], th.quiet.foreground, th.quiet.attributes)
+                }
+            }
         }
     }
 }
