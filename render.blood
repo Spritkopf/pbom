@@ -51,7 +51,7 @@ priv fn draw_header(s: State, mut v: tui.View<Msg>) {
 priv fn draw_table(s: State, mut v: tui.View<Msg>) {
     let th = v.theme()
     let cols = table_cols()
-    let ts = tui.kit.TableState.new()
+    let ts = tui.kit.TableState {}
     // Chrome around the table: outer padding (2), title row, table header row, prompt
     // row, hints row, and the gaps between the outer column's children.
     let chrome: u16 = 9u16

@@ -50,3 +50,7 @@ Run `blood check` and `blood test` after changes to validate and test the packag
 
 This project was purely written by an LLM. I am using this project to explore the capabilities of local LLMs for software development. More specifically I exclusively used a self hosted Qwen4 35B A3B in a 'spec driven vibe codnig' approach: I wrote the AGENTS.md myself let the AI derive a plan.
 Further features I draft as Github issues and let the AI implement them and publish PR's.
+
+## Blood version
+
+Since Blood is still in early development, APIs may change and break. The current version builds with blood v0.0.30
